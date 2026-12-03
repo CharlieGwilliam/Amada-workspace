@@ -708,8 +708,11 @@
       }
       // A longer interval reduces free-tier usage while keeping the shared board current.
       if (!remoteSyncTimer) remoteSyncTimer = window.setInterval(() => {
-        if (activeUser && cloudToken) fetchFromRemoteBin().catch(error => console.warn('Cloudflare sync failed:', error));
-        if (!document.hidden && currentMainTab === 'orders') refreshUniformPendingOrders();
+        if (activeUser && cloudToken) {
+          fetchFromRemoteBin().then(() => {
+            if (!document.hidden && currentMainTab === 'orders') refreshUniformPendingOrders();
+          }).catch(error => console.warn('Cloudflare sync failed:', error));
+        }
       }, 15000);
       window.addEventListener('focus', () => {
         if (currentMainTab === 'orders') refreshUniformPendingOrders();
@@ -768,14 +771,21 @@
       }
     }
 
-    async function fetchFromRemoteBin() {
-      if (!activeUser || !cloudToken) return false;
+    let workspaceFetchNumber = 0, workspaceSaveNumber = 0, workspaceSaves = 0;
+    let workspaceSaveQueue = Promise.resolve();
+    async function fetchFromRemoteBin(uniformSnapshot = null) {
+      if (!activeUser || !cloudToken || workspaceSaves) return false;
+      const fetchNumber = ++workspaceFetchNumber;
+      const saveNumber = workspaceSaveNumber;
+      const token = cloudToken;
+      const isCurrent = () => fetchNumber === workspaceFetchNumber && saveNumber === workspaceSaveNumber && token === cloudToken && !workspaceSaves;
       try {
         const res = await fetch(`${AMADA_API_BASE}/api/state`, {
           method: "GET",
-          headers: { "Authorization": `Bearer ${cloudToken}` },
+          headers: { "Authorization": `Bearer ${token}` },
           cache: "no-store"
         });
+        if (!isCurrent()) return false;
         if (res.status === 401) {
           cloudToken = ""; activeUser = "";
           safeStorageSet("amada_cloud_token", ""); safeStorageSet("amada_active_user", "");
@@ -784,6 +794,7 @@
         }
         if (!res.ok) throw new Error(`Cloud sync request failed (${res.status})`);
         const content = await res.json();
+        if (!isCurrent()) return false;
         if (content.recentActivity && content.recentActivity.id !== globalActivity.id) {
           if (content.recentActivity.user !== activeUser && activeUser !== "") triggerLocalNotification("Workspace Update", content.recentActivity.msg);
           globalActivity = content.recentActivity; safeStorageSet("amada_recent_activity", JSON.stringify(globalActivity));
@@ -801,6 +812,7 @@
         updateSyncUI("ok"); updatePresenceUI(); renderUserProfiles(); renderPermissionsUserList(); checkAuth();
         const el = document.activeElement;
         if (!el || (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA' && el.tagName !== 'SELECT')) renderAll();
+        if (uniformSnapshot?.isCurrent() && Array.isArray(content.orders)) await syncUniformWorkspaceOrders(uniformSnapshot);
         return true;
       } catch (error) {
         console.warn("Cloudflare sync failed:", error); updateSyncUI("error"); return false;
@@ -812,21 +824,33 @@
       if (actionMessage) { globalActivity = { id: Date.now().toString(), msg: actionMessage, user: activeUser }; safeStorageSet("amada_recent_activity", JSON.stringify(globalActivity)); }
       safeStorageSet("amada_users", JSON.stringify(users)); safeStorageSet("amada_shared_tags", JSON.stringify(sharedTags)); safeStorageSet("amada_shared_sections", JSON.stringify(sharedSections)); safeStorageSet("amada_note_folders", JSON.stringify(noteFolders)); safeStorageSet("amada_tasks", JSON.stringify(tasks)); safeStorageSet("amada_notes", JSON.stringify(notes)); safeStorageSet("amada_orders", JSON.stringify(orders)); safeStorageSet("amada_presence", JSON.stringify(presenceMap));
       renderAll(); updatePresenceUI(); renderPermissionsUserList();
-      if (!activeUser || !cloudToken) { updateSyncUI("error"); return; }
-      try {
-        const response = await fetch(`${AMADA_API_BASE}/api/state`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json", "Authorization": `Bearer ${cloudToken}` },
-          body: JSON.stringify({ users, sharedTags, sharedSections, noteFolders, tasks, notes, orders, presence: presenceMap, recentActivity: globalActivity })
-        });
-        if (!response.ok) {
-          const problem = await response.json().catch(() => ({}));
-          throw new Error(problem.error || `Cloud save failed (${response.status})`);
+      if (!activeUser || !cloudToken) { updateSyncUI("error"); return false; }
+      const token = cloudToken;
+      const payload = JSON.stringify({ users, sharedTags, sharedSections, noteFolders, tasks, notes, orders, presence: presenceMap, recentActivity: globalActivity });
+      workspaceSaveNumber++;
+      workspaceSaves++;
+      const saved = workspaceSaveQueue.then(async () => {
+        if (token !== cloudToken || !activeUser) return false;
+        try {
+          const response = await fetch(`${AMADA_API_BASE}/api/state`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` },
+            body: payload,
+          });
+          if (!response.ok) {
+            const problem = await response.json().catch(() => ({}));
+            throw new Error(problem.error || `Cloud save failed (${response.status})`);
+          }
+          updateSyncUI("ok");
+          return true;
+        } catch (error) {
+          console.error("Cloudflare save failed; local copy retained:", error);
+          updateSyncUI("error");
+          return false;
         }
-        updateSyncUI("ok");
-      } catch (error) {
-        console.error("Cloudflare save failed; local copy retained:", error); updateSyncUI("error");
-      }
+      }).finally(() => { workspaceSaves--; });
+      workspaceSaveQueue = saved.catch(() => false);
+      return saved;
     }
 
     function renderUserProfiles() {
@@ -1183,7 +1207,10 @@
       if (!orderId) return false;
       const order = orders.find(entry => String(entry.id) === orderId &&
         ((entry.workspace || "shared") === "shared" || entry.owner === activeUser));
-      if (!order) return false;
+      if (!order) {
+        if (sourceUniformOrderId(orderId)) refreshUniformPendingOrders();
+        return false;
+      }
 
       linkedOrderOpened = true;
       const workspace = order.workspace || "shared";
@@ -1827,6 +1854,7 @@
       document.getElementById("orderPoInput").value = "";
       document.getElementById("orderDateInput").value = new Date().toISOString().split('T')[0];
       document.getElementById("orderTypeInput").value = "tool";
+      document.getElementById("orderTypeInput").disabled = false;
       document.getElementById("orderTitleInput").value = "";
       document.getElementById("orderPlacedByInput").value = activeUser || "";
       document.getElementById("orderVeltuffInput").checked = false;
@@ -1843,6 +1871,7 @@
       document.getElementById("orderPoInput").value = ord.poNumber || "";
       document.getElementById("orderDateInput").value = ord.dateOrdered || "";
       document.getElementById("orderTypeInput").value = getOrderCategory(ord);
+      document.getElementById("orderTypeInput").disabled = Boolean(sourceUniformOrderId(ord.id));
       document.getElementById("orderTitleInput").value = ord.orderTitle || ord.title || "";
       document.getElementById("orderPlacedByInput").value = ord.placedBy || "";
       document.getElementById("orderVeltuffInput").checked = isVeltuffOrder(ord);
@@ -1883,7 +1912,9 @@
         const ord = orders.find(x => x.id === id);
         if (ord) {
           const wasVeltuff = isVeltuffOrder(ord);
-          ord.poNumber = poNumber; ord.dateOrdered = dateOrdered; ord.orderCategory = orderCategory; ord.orderType = orderType;
+          ord.poNumber = poNumber; ord.dateOrdered = dateOrdered;
+          ord.orderCategory = sourceUniformOrderId(id) ? "uniform" : orderCategory;
+          ord.orderType = getOrderCategoryLabel(ord.orderCategory);
           ord.orderTitle = orderTitle; ord.placedBy = placedBy; ord.isVeltuff = isVeltuff; ord.notes = notesInput; ord.attachment = attachment;
           if (!isVeltuff) { ord.vbop = false; ord.vbopMeta = null; }
           if (items.length > 0) { ord.items = items; ord.received=items.every(i=>!!i.received); ord.stocked=items.every(i=>!!i.stocked); }
@@ -1900,62 +1931,110 @@
     function toggleOrderItemsAccordion(orderId) { openAccordionsMap[orderId] = !openAccordionsMap[orderId]; renderOrders(); }
     function updateItemPartialQty(orderId, itemId, qty) { const ord = orders.find(x => x.id === orderId); if (!ord || !ord.items) return; const it = ord.items.find(x => x.id === itemId); if (it) { it.partialQty = qty; if (qty && !it.receivedPartial) { it.receivedPartial = true; it.received = false; } else if (!qty) { it.receivedPartial = false; } ord.received = ord.items.every(i => i.received); saveData(`Updated item quantity on PO# ${ord.poNumber}`); } }
     
-    let uniformPendingRequest = 0;
-    let uniformPendingOrders = [];
+    const UNIFORM_ORDER_API = "https://amada-uniform-stock-test.eagersardine16.chatgpt.site/api/tracked-orders";
+    const UNIFORM_ORDER_PREFIX = "uniform-pending-";
+    const UNIFORM_ORDER_ID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
     const uniformOrderDate = new Intl.DateTimeFormat("sv-SE", {timeZone:"Europe/London", year:"numeric", month:"2-digit", day:"2-digit"});
-    function setUniformPendingOrders(pending) {
-      if (JSON.stringify(uniformPendingOrders) === JSON.stringify(pending)) return;
-      uniformPendingOrders = pending;
-      if (currentMainTab === "orders") renderOrders();
-    }
+    let syncingUniformOrders = false;
     function visibleWorkspaceOrders() {
-      const native = orders.filter(order => (order.workspace || "shared") === currentWorkspace &&
+      return orders.filter(order => (order.workspace || "shared") === currentWorkspace &&
         (currentWorkspace === "shared" || order.owner === activeUser));
-      if (currentWorkspace !== "shared" || !activeUser || !cloudToken ||
-          !safeStorageGet("amada-uniform-stock-github-session", "")) return native;
-      return [...uniformPendingOrders,...native];
     }
-    async function refreshUniformPendingOrders() {
-      const request = ++uniformPendingRequest;
-      const token = safeStorageGet("amada-uniform-stock-github-session", "");
-      if (!activeUser || !cloudToken || currentWorkspace !== "shared" || !token) {
-        setUniformPendingOrders([]);
-        return;
-      }
-      const isCurrent = () => request === uniformPendingRequest && !!activeUser && !!cloudToken &&
-        currentWorkspace === "shared" && safeStorageGet("amada-uniform-stock-github-session", "") === token;
-      try {
-        const response = await fetch("https://amada-uniform-stock-test.eagersardine16.chatgpt.site/api/tracked-orders", {
-          headers: { Authorization: "Bearer " + token }, credentials: "omit", cache: "no-store"
-        });
+    function sourceUniformOrderId(id) {
+      return typeof id === "string" && id.startsWith(UNIFORM_ORDER_PREFIX) &&
+        UNIFORM_ORDER_ID.test(id.slice(UNIFORM_ORDER_PREFIX.length)) ? id.slice(UNIFORM_ORDER_PREFIX.length) : "";
+    }
+    function makeWorkspaceUniformOrder(source) {
+      const veltuff = source.items.length > 0 && source.items.every(item => item.supplier === "Veltuff");
+      const createdAt = new Date(source.createdAt);
+      const validDate = Number.isFinite(createdAt.getTime());
+      const dateOrdered = uniformOrderDate.format(validDate ? createdAt : new Date());
+      const placedBy = String(source.createdBy || activeUser);
+      const owner = users.find(user => String(user.name).toLowerCase() === placedBy.toLowerCase())?.name || activeUser;
+      const items = source.items.map((item,index) => {
+        const name = String(item.name || "").replace(/\s+/g," ").trim();
+        const size = String(item.size || "").replace(/\s+/g," ").trim();
+        const qty = Number(item.orderQty);
+        return {
+          id: "uniform-line-" + (index + 1),
+          desc: size ? name + " | Size: " + size + " | Qty: " + qty : qty + " × " + name,
+          supplier: item.supplier || "",
+          sku: item.sku || "",
+          received: false, receivedPartial: false, partialQty: "", stocked: false,
+        };
+      });
+      return {
+        id: UNIFORM_ORDER_PREFIX + source.id,
+        poNumber: "Waiting for PO", dateOrdered, orderCategory: "uniform",
+        orderType: getOrderCategoryLabel("uniform"), orderTitle: veltuff ? "Veltuff order" : "Uniform order",
+        placedBy, items, isVeltuff: veltuff, placed: true, placedDate: formatOrderDate(dateOrdered),
+        placedAt: validDate ? createdAt.toISOString() : new Date().toISOString(),
+        workspace:"shared", owner, vbop:false, received:false, emailed:false, stocked:false, completed:false,
+      };
+    }
+    async function syncUniformWorkspaceOrders({sources,isCurrent,headers}) {
+      const active = new Map(sources.map(source => [source.id,source]));
+      const existing = new Set(orders.map(order => order.id));
+      const additions = sources.filter(source => !source.workspaceImportedAt && !existing.has(UNIFORM_ORDER_PREFIX + source.id))
+        .map(makeWorkspaceUniformOrder);
+      const retained = orders.filter(order => {
+        const sourceId = sourceUniformOrderId(order.id);
+        return !sourceId || active.has(sourceId) || !canModifyItem(order);
+      });
+      if (additions.length || retained.length !== orders.length) {
         if (!isCurrent()) return;
-        if (!response.ok) {
-          if (response.status === 401 || response.status === 403) setUniformPendingOrders([]);
+        const before = orders;
+        const next = [...retained,...additions];
+        orders = next;
+        if (!await saveData()) {
+          // A later local edit owns the state if it replaced the import attempt.
+          if (orders === next && isCurrent()) {
+            orders = before;
+            safeStorageSet("amada_orders",JSON.stringify(before));
+            renderAll();
+          }
           return;
         }
-        const result = await response.json();
-        if (!isCurrent()) return;
-        const pending = (Array.isArray(result.orders) ? result.orders : []).filter(order =>
-          /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(order?.id) && Array.isArray(order.items)
-        ).map(order => {
-          const veltuff = order.items.length > 0 && order.items.every(item => item.supplier === "Veltuff");
-          const createdAt = new Date(order.createdAt);
-          return {
-            id: "uniform-pending-" + order.id,
-            uniformPending: true,
-            poNumber: "Waiting for PO",
-            dateOrdered: Number.isFinite(createdAt.getTime()) ? uniformOrderDate.format(createdAt) : "",
-            orderCategory: "uniform",
-            orderTitle: veltuff ? "Veltuff order" : "Uniform order",
-            placedBy: order.createdBy,
-            items: order.items.map(item => ({
-              desc: [item.orderQty + " × " + item.name, item.size, item.supplier === "General" ? "" : item.supplier, item.sku].filter(Boolean).join(" · ")
-            })),
-          };
+        if (!await fetchFromRemoteBin()) return;
+      }
+      if (!isCurrent()) return;
+      const durableIds = new Set(orders.map(order => order.id));
+      const imported = sources.filter(source => !source.workspaceImportedAt && durableIds.has(UNIFORM_ORDER_PREFIX + source.id))
+        .map(source => source.id);
+      for (let start = 0; start < imported.length && isCurrent(); start += 50) {
+        const response = await fetch(UNIFORM_ORDER_API + "/imported", {
+          method:"POST", headers:{...headers,"Content-Type":"application/json"}, credentials:"omit",
+          body:JSON.stringify({ids:imported.slice(start,start + 50)}),
         });
-        setUniformPendingOrders(pending);
-      } catch {
-        // Keep the last successful list while the connection retries.
+        if (!response.ok) break;
+      }
+    }
+    async function refreshUniformPendingOrders() {
+      const token = safeStorageGet("amada-uniform-stock-github-session", "");
+      const workspaceToken = cloudToken;
+      const workspaceUser = activeUser;
+      if (syncingUniformOrders || !workspaceUser || !workspaceToken || currentWorkspace !== "shared" || !token) return;
+      syncingUniformOrders = true;
+      const isCurrent = () => activeUser === workspaceUser && cloudToken === workspaceToken &&
+        currentWorkspace === "shared" && safeStorageGet("amada-uniform-stock-github-session", "") === token;
+      const headers = {Authorization:"Bearer " + token};
+      try {
+        const response = await fetch(UNIFORM_ORDER_API + "?workspaceImport=1",{headers,credentials:"omit",cache:"no-store"});
+        if (!isCurrent() || !response.ok) return;
+        const result = await response.json();
+        if (!isCurrent() || !Array.isArray(result.orders)) return;
+        const sources = result.orders.filter(order => UNIFORM_ORDER_ID.test(order?.id) && Array.isArray(order.items));
+        const active = new Set(sources.map(source => source.id));
+        const needsImport = sources.some(source => !source.workspaceImportedAt);
+        const needsRemoval = orders.some(order => {
+          const sourceId = sourceUniformOrderId(order.id);
+          return sourceId && !active.has(sourceId) && canModifyItem(order);
+        });
+        if (needsImport || needsRemoval) await fetchFromRemoteBin({sources,isCurrent,headers});
+      } catch (error) {
+        console.warn("Uniform order sync interrupted:",error);
+      } finally {
+        syncingUniformOrders = false;
       }
     }
 
@@ -1991,7 +2070,7 @@
       });
       const orderDateValue = o => { const value = String(o.dateOrdered || ''); const parsed = value.match(/^\d{4}-\d{2}-\d{2}$/) ? new Date(`${value}T00:00:00`).getTime() : new Date(value).getTime(); return Number.isFinite(parsed) ? parsed : 0; };
       const compareText = (a,b) => String(a || '').localeCompare(String(b || ''), undefined, { numeric: true, sensitivity: 'base' });
-      const statusRank = o => { if (o.uniformPending) return 0; const label = getOrderStatus(o).label; return label === 'Needs placing' ? 0 : label === 'Needs adding to VBOP' ? 1 : label === 'Waiting for delivery' ? 2 : label === 'Partially received' ? 3 : label === 'Needs email: order complete' ? 4 : label === 'Needs adding to stock' ? 5 : 6; };
+      const statusRank = o => { const label = getOrderStatus(o).label; return label === 'Needs placing' ? 0 : label === 'Needs adding to VBOP' ? 1 : label === 'Waiting for delivery' ? 2 : label === 'Partially received' ? 3 : label === 'Needs email: order complete' ? 4 : label === 'Needs adding to stock' ? 5 : 6; };
       const compareOrders = (a,b) => {
         const dateNewest = orderDateValue(b) - orderDateValue(a);
         switch (sortMode) {
@@ -2031,9 +2110,7 @@
       const category = getOrderCategory(ord);
       const categoryLabel = getOrderCategoryLabel(category);
       const veltuffEligible = isVeltuffOrder(ord);
-      const status = ord.uniformPending
-        ? {label:'From Uniform App', className:'bg-amber-500/15 text-amber-300 border-amber-500/30'}
-        : getOrderStatus(ord);
+      const status = getOrderStatus(ord);
       const orderTitle = ord.orderTitle || ord.title || 'Untitled order';
       const poList = (ord.poNumber || '').split(/[,/&;]|\band\b/i).map(p => p.trim()).filter(Boolean);
       if (poList.length === 0) poList.push(ord.poNumber || 'N/A');
@@ -2044,7 +2121,7 @@
           <div class="flex flex-col gap-2 p-3.5 md:p-4 cursor-pointer hover:bg-gray-50 dark:hover:bg-[#1d1d1d] transition" role="button" aria-expanded="${isExpanded}" tabindex="0" onclick="if (!event.target.closest('a,button')) toggleOrderExpanded('${ord.id}')" onkeydown="if ((event.key==='Enter'||event.key===' ') && !event.target.closest('a,button')) { event.preventDefault(); toggleOrderExpanded('${ord.id}'); }">
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-[9px] uppercase font-extrabold px-2 py-1 rounded-md bg-[#A6192E] text-white">PO#</span>
-              <div class="flex flex-wrap items-center gap-x-2 gap-y-1">${ord.uniformPending ? `<span class="text-base md:text-lg font-black tracking-wide">${safe(ord.poNumber)}</span>` : poList.map(po => `<span class="text-base md:text-lg font-black tracking-wide">${safe(po)}</span><a href="${gmailLink(po)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" title="Search Gmail for ${safe(po)}" class="inline-flex items-center justify-center p-1 rounded-md hover:text-[#A6192E] text-gray-400 transition"><i data-lucide="mail" class="w-4 h-4"></i></a>`).join('')}</div>
+              <div class="flex flex-wrap items-center gap-x-2 gap-y-1">${poList.length === 1 && poList[0] === "Waiting for PO" ? `<span class="text-base md:text-lg font-black tracking-wide">${safe(ord.poNumber)}</span>` : poList.map(po => `<span class="text-base md:text-lg font-black tracking-wide">${safe(po)}</span><a href="${gmailLink(po)}" target="_blank" rel="noopener noreferrer" onclick="event.stopPropagation()" title="Search Gmail for ${safe(po)}" class="inline-flex items-center justify-center p-1 rounded-md hover:text-[#A6192E] text-gray-400 transition"><i data-lucide="mail" class="w-4 h-4"></i></a>`).join('')}</div>
               <span class="text-[9px] font-bold px-2 py-1 rounded-full bg-gray-200 dark:bg-gray-800 text-gray-500 dark:text-gray-300">${categoryLabel}</span>
               <span class="ml-auto text-gray-400"><i data-lucide="chevron-down" class="w-4 h-4 transition-transform ${isExpanded ? 'rotate-180' : ''}"></i></span>
             </div>
@@ -2059,13 +2136,6 @@
             </div>
           </div>
           <div class="${isExpanded ? '' : 'hidden'} border-t border-gray-200 dark:border-gray-800 p-3.5 md:p-4 space-y-3.5">
-            ${ord.uniformPending ? `
-              <div class="bg-gray-50 dark:bg-[#151515] rounded-2xl border border-gray-200 dark:border-gray-800 overflow-hidden">
-                <div class="px-3 py-2 font-bold text-xs">Order Items (${items.length})</div>
-                <ul class="divide-y divide-gray-200 dark:divide-gray-800">${items.map(item => `<li class="px-3 py-2 text-xs whitespace-pre-wrap break-words">${safe(item.desc)}</li>`).join('')}</ul>
-              </div>
-              <a href="/Amada-Uniform-Stock/?view=order-sheet-history" class="inline-flex text-xs font-bold text-[#A6192E] dark:text-red-400 hover:underline">Open order history in Uniform App</a>
-            ` : `
             <div class="flex flex-wrap items-center justify-end gap-2">
               ${canModifyItem(ord) ? `<button onclick="openEditOrderModal('${ord.id}')" class="px-2.5 py-1.5 rounded-lg bg-gray-100 dark:bg-[#252525] text-gray-500 dark:text-gray-300 text-[10px] font-bold"><i data-lucide="pencil" class="w-3 h-3 inline mr-1"></i>Edit</button>${ord.completed ? `<button onclick="reopenOrder('${ord.id}')" class="text-[10px] text-amber-400 hover:underline font-bold">Re-open</button>` : `<button onclick="openOrderCompleteVerification('${ord.id}')" class="px-2.5 py-1.5 bg-emerald-600/20 text-emerald-400 border border-emerald-500/30 rounded-lg text-[10px] font-bold"><i data-lucide="check-circle" class="w-3 h-3 inline mr-1"></i>Complete</button>`}<button onclick="deleteOrder('${ord.id}')" class="p-1.5 text-gray-400 hover:text-red-400" title="Delete order"><i data-lucide="trash-2" class="w-4 h-4"></i></button>` : ''}
             </div>
@@ -2084,7 +2154,6 @@
                 ${hasItems ? items.map(item => `<div class="flex flex-col sm:flex-row sm:items-center justify-between p-2 rounded-xl bg-white dark:bg-[#1E1E1E] border border-gray-200 dark:border-gray-800 gap-2"><div class="flex items-start gap-2 w-full sm:w-1/3 min-w-0"><div class="rich-view text-xs font-medium min-w-0 flex-1 whitespace-pre-wrap break-words">${richDisplay(item.descRich||item.desc)}</div>${canModifyItem(ord)?`<button type="button" data-order-id="${safe(ord.id)}" data-item-id="${safe(item.id)}" onclick="openOrderItemEdit(this.dataset.orderId,this.dataset.itemId)" class="shrink-0 p-1 rounded-md text-gray-400 hover:text-[#A6192E] hover:bg-gray-100 dark:hover:bg-gray-800" title="Edit item" aria-label="Edit item">✎</button>`:''} </div><div class="flex items-center justify-center space-x-2 w-full sm:w-1/3"><label class="flex items-center space-x-1.5 cursor-pointer"><input type="checkbox" ${item.receivedPartial ? 'checked' : ''} onchange="toggleItemCheck('${ord.id}', '${item.id}', 'receivedPartial', this.checked)" class="w-3.5 h-3.5 rounded accent-amber-500"><span class="${item.receivedPartial ? 'text-amber-400 font-semibold' : 'text-gray-500'} text-[10px] uppercase tracking-wide">Partial</span></label><input type="text" placeholder="Qty (3/7)" value="${safe(item.partialQty || '')}" onchange="updateItemPartialQty('${ord.id}', '${item.id}', this.value)" class="${item.receivedPartial ? 'opacity-100 w-20' : 'opacity-0 w-0 pointer-events-none'} transition-all duration-200 px-1.5 py-0.5 text-[10px] bg-gray-50 dark:bg-[#121212] border border-gray-300 dark:border-gray-700 rounded focus:outline-none focus:border-amber-500 text-center"></div><div class="flex items-center justify-end space-x-3 w-full sm:w-1/3"><label class="flex items-center space-x-1.5 cursor-pointer"><input type="checkbox" ${item.received ? 'checked' : ''} onchange="toggleItemCheck('${ord.id}', '${item.id}', 'received', this.checked)" class="w-4 h-4 rounded accent-emerald-500"><span class="${item.received ? 'text-emerald-400 font-bold' : 'text-gray-400'} text-[11px]">Arrived</span></label><label class="flex items-center space-x-1.5 cursor-pointer"><input type="checkbox" ${item.stocked ? 'checked' : ''} onchange="toggleItemCheck('${ord.id}', '${item.id}', 'stocked', this.checked)" class="w-4 h-4 rounded accent-blue-500"><span class="${item.stocked ? 'text-blue-400 font-bold' : 'text-gray-400'} text-[11px]">Stocked</span></label></div></div>`).join('') : '<div class="text-xs text-gray-500 italic py-1">No items listed.</div>'}
               </div>
             </div>
-            `}
           </div>
         </div>
       `;
