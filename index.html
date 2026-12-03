@@ -2128,7 +2128,7 @@
 .description-read-more[hidden]{display:none!important}
 #detailNotes,#noteDetailContent{max-height:55vh;overflow-y:auto;overscroll-behavior:contain;user-select:text;-webkit-user-select:text}
 .rich-editor,.rich-view{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;--rich-auto:#24272d;--hl-gold:#e8d7a8;--hl-green:#c4ddc8;--hl-blue:#c6d9ec;--hl-pink:#e8cbd8;--hl-purple:#d9cbea;--hl-grey:#d6d9de;--fg-red:#a82d39;--fg-orange:#9d4d13;--fg-green:#226a43;--fg-blue:#215fa6;--fg-purple:#7142a2;--fg-grey:#58616d}
-.dark .rich-editor,.dark .rich-view{--rich-auto:#e5e7eb;--hl-gold:#695630;--hl-green:#345443;--hl-blue:#354e68;--hl-pink:#664656;--hl-purple:#50436a;--hl-grey:#484d56;--fg-red:#f38f97;--fg-orange:#eab17c;--fg-green:#91d3ae;--fg-blue:#94c4f5;--fg-purple:#c9b0ee;--fg-grey:#b4bbc4}
+.dark .rich-editor,.dark .rich-view{--rich-auto:#e5e7eb;--hl-gold:#784c00;--hl-green:#17623b;--hl-blue:#194f99;--hl-pink:#812950;--hl-purple:#59349a;--hl-grey:#4b5563;--fg-red:#ff686d;--fg-orange:#ff9e45;--fg-green:#49dc83;--fg-blue:#63aaff;--fg-purple:#b88cff;--fg-grey:#b4bbc4}
 .rich-editor{min-height:95px;max-height:320px;overflow:auto;outline:none;cursor:text}
 .rich-editor:focus{border-color:#A6192E}
 .rich-editor::selection,.rich-editor *::selection{background:#516c88;color:white}
@@ -2164,8 +2164,8 @@
 </style>
 <script>
 var richPrefix='[[AMADA_RICH_V1]]';
-var richHighlights={gold:['Gold','#695630'],green:['Green','#345443'],blue:['Blue','#354e68'],pink:['Pink','#664656'],purple:['Purple','#50436a'],grey:['Grey','#484d56']};
-var richColours={auto:['Automatic','#b5bac4'],red:['Red','#f38f97'],orange:['Orange','#eab17c'],green:['Green','#91d3ae'],blue:['Blue','#94c4f5'],purple:['Purple','#c9b0ee'],grey:['Grey','#b4bbc4'],white:['White','#ffffff'],black:['Black','#111827']};
+var richHighlights={gold:['Gold','#784c00'],green:['Green','#17623b'],blue:['Blue','#194f99'],pink:['Pink','#812950'],purple:['Purple','#59349a'],grey:['Grey','#4b5563']};
+var richColours={auto:['Automatic','#b5bac4'],red:['Red','#ff686d'],orange:['Orange','#ff9e45'],green:['Green','#49dc83'],blue:['Blue','#63aaff'],purple:['Purple','#b88cff'],grey:['Grey','#b4bbc4'],white:['White','#ffffff'],black:['Black','#111827']};
 function richHas(obj,k){return Object.prototype.hasOwnProperty.call(obj,k);}
 function richSafeColour(v){v=String(v||'').trim();return /^(#[0-9a-f]{3}(?:[0-9a-f]{3})?|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\))$/i.test(v)?v:'';}
 function richHex(v){v=String(v||'').toLowerCase().replace(/\s/g,'');if(v==='yellow')return '#ffff00';if(v==='white')return '#ffffff';if(v==='black')return '#000000';const m=v.match(/^rgb\((\d+),(\d+),(\d+)\)$/);return m?'#'+m.slice(1).map(n=>Math.min(255,+n).toString(16).padStart(2,'0')).join(''):v;}
@@ -2265,6 +2265,31 @@ function richDisplay(value){value=String(value||'');const prefix='[[AMADA_RICH_V
   ed.addEventListener('contextmenu',e=>{if(!remember(ed)){hide();return;}e.preventDefault();dragging=false;blocked=false;refresh();position(e.clientX,e.clientY);});
   ed.addEventListener('focus',()=>{if(active!==ed){active=ed;range=null;}});
   ed.addEventListener('keydown',e=>{const k=e.key.toLowerCase();if((e.ctrlKey||e.metaKey)&&!e.altKey){remember(ed);if((k==='z'||k==='y')&&doUndo(ed,k==='y'||e.shiftKey)){e.preventDefault();return;}const cmd={b:'bold',i:'italic',u:'underline'}[k]||(e.shiftKey&&k==='x'?'strikeThrough':null);if(cmd){e.preventDefault();execFormat(cmd);return;}if(e.shiftKey&&k==='h'&&range&&!range.collapsed){e.preventDefault();applyColour('highlight',lastHL,true);return;}}blocked=false;if(!e.shiftKey)hide();});
+  ed.addEventListener('beforeinput', event => {
+   if (event.inputType !== 'insertText' || event.isComposing || !event.cancelable || !event.data) return;
+   const caret = selectionIn(ed);
+   if (!caret?.collapsed) return;
+   const node = caret.startContainer;
+   const marked = (node.nodeType === 1 ? node : node.parentElement)?.closest('[data-amada-highlight]');
+   if (!marked || !ed.contains(marked)) return;
+   const preceding = document.createRange();
+   preceding.selectNodeContents(marked);
+   preceding.setEnd(node, caret.startOffset);
+   const precedingLength = preceding.toString().length;
+   if (precedingLength > 0 && precedingLength < marked.textContent.length) return;
+   event.preventDefault();
+   const before = ed.innerHTML, off = offsets(ed, caret);
+   const inserted = document.createTextNode(event.data);
+   if (precedingLength === 0) marked.before(inserted);
+   else marked.after(inserted);
+   caret.setStart(inserted, inserted.length);
+   caret.collapse(true);
+   const selection = getSelection();
+   selection.removeAllRanges();
+   selection.addRange(caret);
+   snapshot(ed,off,before);
+   hide();
+  });
   ed.addEventListener('keyup',()=>schedule());ed.addEventListener('paste',e=>{e.preventDefault();document.execCommand('insertText',false,e.clipboardData.getData('text/plain'));hide();});
  }
  document.addEventListener('selectionchange',()=>{if(!dragging)schedule();});
