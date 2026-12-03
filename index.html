@@ -1171,7 +1171,37 @@
       return true;
     }
 
+    let linkedOrderOpened = false;
+    function openLinkedOrder() {
+      if (linkedOrderOpened || !activeUser || !cloudToken || !users.some(user => user.name === activeUser)) return false;
+      const orderId = new URLSearchParams(window.location.search).get("uniformOrder");
+      if (!orderId) return false;
+      const order = orders.find(entry => String(entry.id) === orderId &&
+        ((entry.workspace || "shared") === "shared" || entry.owner === activeUser));
+      if (!order) return false;
+
+      linkedOrderOpened = true;
+      const workspace = order.workspace || "shared";
+      if (currentWorkspace !== workspace) switchWorkspace(workspace);
+      document.getElementById("orderSearchInput").value = "";
+      document.getElementById("orderTypeFilterInput").value = "all";
+      document.getElementById("orderProgressFilterInput").value = "all";
+      ensureOrderExpansionState();
+      orderExpandedMap[order.id] = true;
+      openAccordionsMap[order.id] = true;
+      if (order.completed && !isCompletedOrdersOpen) toggleCompletedOrdersDropdown();
+      switchMainTab("orders");
+      requestAnimationFrame(() => {
+        const card = [...document.querySelectorAll("[data-workspace-order-id]")].find(
+          element => element.dataset.workspaceOrderId === orderId
+        );
+        card?.scrollIntoView({block:"start"});
+      });
+      return true;
+    }
+
     function renderAll() {
+      if (openLinkedOrder()) return;
       if (currentWorkspace === 'personal') tasks.forEach(task => { if (task && task.workspace === 'personal') task.assignees = []; });
       renderAssigneesSidebar(); renderTagsSidebar(); renderSectionsSidebar(); renderNoteFoldersSidebar(); renderPermissionsUserList();
       renderTasksBoard(); renderCompletedTasks(); renderNotesView(); renderOrders();
@@ -1944,7 +1974,7 @@
       const safe = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
       const gmailLink = po => `https://mail.google.com/mail/u/0/#search/${encodeURIComponent('in:anywhere "' + po + '"')}`;
       return `
-        <div class="order-card bg-white dark:bg-[#181818] border-2 ${ord.completed ? 'border-emerald-600/40 bg-emerald-950/5' : 'border-gray-200 dark:border-gray-800'} rounded-2xl shadow-sm overflow-hidden">
+        <div data-workspace-order-id="${safe(ord.id)}" class="order-card bg-white dark:bg-[#181818] border-2 ${ord.completed ? 'border-emerald-600/40 bg-emerald-950/5' : 'border-gray-200 dark:border-gray-800'} rounded-2xl shadow-sm overflow-hidden">
           <div class="flex flex-col gap-2 p-3.5 md:p-4 cursor-pointer hover:bg-gray-50 dark:hover:bg-[#1d1d1d] transition" role="button" tabindex="0" onclick="if (!event.target.closest('a,button')) toggleOrderExpanded('${ord.id}')" onkeydown="if ((event.key==='Enter'||event.key===' ') && !event.target.closest('a,button')) { event.preventDefault(); toggleOrderExpanded('${ord.id}'); }">
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-[9px] uppercase font-extrabold px-2 py-1 rounded-md bg-[#A6192E] text-white">PO#</span>
