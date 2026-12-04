@@ -1981,10 +1981,26 @@
         const sourceId = sourceUniformOrderId(order.id);
         return !sourceId || active.has(sourceId) || !canModifyItem(order);
       });
-      if (additions.length || retained.length !== orders.length) {
+      let filledNotes = false;
+      const withNotes = retained.map(order => {
+        const source = active.get(sourceUniformOrderId(order.id));
+        if (!source) return order;
+        const sourceNote = String(source.note || "").trim();
+        const notes = !order.notes && sourceNote ? sourceNote : order.notes;
+        const items = Array.isArray(order.items) ? order.items.map((item,index) => {
+          const note = String(source.items?.[index]?.note || "").trim();
+          return !item.note && note ? {...item,note} : item;
+        }) : order.items;
+        if (notes !== order.notes || items?.some((item,index) => item !== order.items[index])) {
+          filledNotes = true;
+          return {...order,notes,items};
+        }
+        return order;
+      });
+      if (additions.length || retained.length !== orders.length || filledNotes) {
         if (!isCurrent()) return;
         const before = orders;
-        const next = [...retained,...additions];
+        const next = [...withNotes,...additions];
         orders = next;
         if (!await saveData()) {
           // A later local edit owns the state if it replaced the import attempt.
