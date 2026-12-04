@@ -240,8 +240,8 @@
         <div class="flex items-center justify-end gap-2 pb-2 shrink-0">
           <label for="taskSortInput" class="text-[10px] font-bold text-gray-500 dark:text-gray-400 whitespace-nowrap">SORT TASKS</label>
           <select id="taskSortInput" onchange="renderTasksBoard(); initSortable()" class="max-w-[240px] bg-white dark:bg-[#1E1E1E] border border-gray-300 dark:border-gray-700 rounded-xl px-2.5 py-2 text-xs text-gray-800 dark:text-gray-200 font-medium">
-            <option value="due-asc" selected>Soonest due date first</option>
-            <option value="due-desc">Furthest due date first</option>
+            <option value="due-asc" selected>Soonest due or planned date first</option>
+            <option value="due-desc">Furthest due or planned date first</option>
             <option value="manual">Manual order (drag to arrange)</option>
             <option value="created-newest">Newest tasks first</option>
             <option value="created-oldest">Oldest tasks first</option>
@@ -1446,13 +1446,17 @@
       return 0;
     }
 
-    function getTaskDueTimestamp(task) {
-      const value = String(task && task.dueDate || '').trim();
-      if (!value) return null;
-      const iso = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-      if (iso) return Date.UTC(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
-      const parsed = Date.parse(value);
-      return Number.isFinite(parsed) ? parsed : null;
+    function getTaskDueTimestamp(task, mode) {
+      const dates = [task && task.dueDate, task && task.scheduledDate].map(value => {
+        value = String(value || '').trim();
+        if (!value) return null;
+        const iso = value.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (iso) return Date.UTC(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]));
+        const parsed = Date.parse(value);
+        return Number.isFinite(parsed) ? parsed : null;
+      }).filter(value => value !== null);
+      if (!dates.length) return null;
+      return mode === 'due-desc' ? Math.max(...dates) : Math.min(...dates);
     }
 
     function getTaskManualSortValue(task) {
@@ -1504,9 +1508,9 @@
           if (taskSortMode === 'created-newest') return getTaskCreatedTimestamp(b) - getTaskCreatedTimestamp(a) || manual;
           if (taskSortMode === 'created-oldest') return getTaskCreatedTimestamp(a) - getTaskCreatedTimestamp(b) || manual;
 
-          // Due-date modes put dated tasks first and always leave undated tasks at the bottom.
-          const aDue = getTaskDueTimestamp(a);
-          const bDue = getTaskDueTimestamp(b);
+          // Date modes include due and planned dates, with undated tasks last.
+          const aDue = getTaskDueTimestamp(a, taskSortMode);
+          const bDue = getTaskDueTimestamp(b, taskSortMode);
           if (aDue === null && bDue !== null) return 1;
           if (aDue !== null && bDue === null) return -1;
           if (aDue === null && bDue === null) return manual;
