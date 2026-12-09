@@ -2171,7 +2171,7 @@
             <div class="bg-gray-50 dark:bg-[#151515] rounded-2xl border border-gray-200 dark:border-gray-800 overflow-hidden">
               <button onclick="toggleOrderItemsAccordion('${ord.id}')" class="w-full flex items-center justify-between p-3 hover:bg-gray-100 dark:hover:bg-[#1B1B1B]"><span class="text-xs font-bold flex items-center space-x-1.5"><i data-lucide="chevron-down" class="w-4 h-4 transition-transform duration-200 ${isAccordionOpen ? 'rotate-180' : ''}"></i><span>Order Items (${hasItems ? items.length : 0})</span></span><div class="flex items-center space-x-2 text-[10px]"><span class="bg-emerald-500/10 text-emerald-400 px-2 py-0.5 rounded-full font-semibold border border-emerald-500/20">Arrived: ${receivedCount}/${items.length}</span><span class="bg-amber-500/10 text-amber-400 px-2 py-0.5 rounded-full font-semibold border border-amber-500/20">Stocked: ${stockedCount}/${items.length}</span></div></button>
               <div class="${isAccordionOpen ? '' : 'hidden'} p-3 pt-0 border-t border-gray-200 dark:border-gray-800 space-y-2 mt-2">
-                ${hasItems ? items.map(item => `<div class="flex flex-col sm:flex-row sm:items-center justify-between p-2 rounded-xl bg-white dark:bg-[#1E1E1E] border border-gray-200 dark:border-gray-800 gap-2"><div class="flex items-start gap-2 w-full sm:w-1/3 min-w-0"><div class="rich-view text-xs font-medium min-w-0 flex-1 whitespace-pre-wrap break-words">${richDisplay(item.descRich||item.desc)}${item.note ? `<div class="mt-1 text-amber-400">${safe(item.note)}</div>` : ""}</div>${canModifyItem(ord)?`<button type="button" data-order-id="${safe(ord.id)}" data-item-id="${safe(item.id)}" onclick="openOrderItemEdit(this.dataset.orderId,this.dataset.itemId)" class="shrink-0 p-1 rounded-md text-gray-400 hover:text-[#A6192E] hover:bg-gray-100 dark:hover:bg-gray-800" title="Edit item" aria-label="Edit item">✎</button>`:''} </div><div class="flex items-center justify-center space-x-2 w-full sm:w-1/3"><label class="flex items-center space-x-1.5 cursor-pointer"><input type="checkbox" ${item.receivedPartial ? 'checked' : ''} onchange="toggleItemCheck('${ord.id}', '${item.id}', 'receivedPartial', this.checked)" class="w-3.5 h-3.5 rounded accent-amber-500"><span class="${item.receivedPartial ? 'text-amber-400 font-semibold' : 'text-gray-500'} text-[10px] uppercase tracking-wide">Partial</span></label><input type="text" placeholder="Qty (3/7)" value="${safe(item.partialQty || '')}" onchange="updateItemPartialQty('${ord.id}', '${item.id}', this.value)" class="${item.receivedPartial ? 'opacity-100 w-20' : 'opacity-0 w-0 pointer-events-none'} transition-all duration-200 px-1.5 py-0.5 text-[10px] bg-gray-50 dark:bg-[#121212] border border-gray-300 dark:border-gray-700 rounded focus:outline-none focus:border-amber-500 text-center"></div><div class="flex items-center justify-end space-x-3 w-full sm:w-1/3"><label class="flex items-center space-x-1.5 cursor-pointer"><input type="checkbox" ${item.received ? 'checked' : ''} onchange="toggleItemCheck('${ord.id}', '${item.id}', 'received', this.checked)" class="w-4 h-4 rounded accent-emerald-500"><span class="${item.received ? 'text-emerald-400 font-bold' : 'text-gray-400'} text-[11px]">Arrived</span></label><label class="flex items-center space-x-1.5 cursor-pointer"><input type="checkbox" ${item.stocked ? 'checked' : ''} onchange="toggleItemCheck('${ord.id}', '${item.id}', 'stocked', this.checked)" class="w-4 h-4 rounded accent-blue-500"><span class="${item.stocked ? 'text-blue-400 font-bold' : 'text-gray-400'} text-[11px]">Stocked</span></label></div></div>`).join('') : '<div class="text-xs text-gray-500 italic py-1">No items listed.</div>'}
+                ${hasItems ? items.map(item => `<div class="flex flex-col sm:flex-row sm:items-center justify-between p-2 rounded-xl bg-white dark:bg-[#1E1E1E] border border-gray-200 dark:border-gray-800 gap-2"><div class="flex items-start gap-2 w-full sm:w-1/3 min-w-0"><div class="rich-view text-xs font-medium min-w-0 flex-1 whitespace-pre-wrap break-words">${richDisplay(item.descRich||item.desc)}${item.note ? `<div class="mt-1 text-amber-400">${safe(item.note)}</div>` : ""}</div>${canModifyItem(ord)?`<button type="button" data-order-id="${safe(ord.id)}" data-item-id="${safe(item.id)}" onclick="openOrderItemEdit(this.dataset.orderId,this.dataset.itemId)" class="shrink-0 p-1 rounded-md text-gray-400 hover:text-[#A6192E] hover:bg-gray-100 dark:hover:bg-gray-800" title="Edit item" aria-label="Edit item">✎</button>`:''} </div><div class="flex items-center justify-center space-x-2 w-full sm:w-1/3"><label class="flex items-center space-x-1.5 cursor-pointer"><input type="checkbox" ${item.receivedPartial ? 'checked' : ''} onchange="toggleItemCheck('${ord.id}', '${item.id}', 'receivedPartial', this.checked)" class="w-3.5 h-3.5 rounded accent-amber-500"><span class="${item.receivedPartial ? 'text-amber-400 font-semibold' : 'text-gray-500'} text-[10px] uppercase tracking-wide">Partial</span></label><input type="text" placeholder="Qty (3/7)" value="${safe(item.partialQty || '')}" onchange="updateItemPartialQty('${ord.id}', '${item.id}', this.value)" class="${item.receivedPartial ? 'opacity-100 w-20' : 'opacity-0 w-0 pointer-events-none'} transition-all duration-200 px-1.5 py-0.5 text-[10px] bg-gray-50 dark:bg-[#121212] border border-gray-300 dark:border-gray-700 rounded focus:outline-none focus:border-amber-500 text-center">${renderUniformPartialStock(ord,item)}</div><div class="flex items-center justify-end space-x-3 w-full sm:w-1/3"><label class="flex items-center space-x-1.5 cursor-pointer"><input type="checkbox" ${item.received ? 'checked' : ''} onchange="toggleItemCheck('${ord.id}', '${item.id}', 'received', this.checked)" class="w-4 h-4 rounded accent-emerald-500"><span class="${item.received ? 'text-emerald-400 font-bold' : 'text-gray-400'} text-[11px]">Arrived</span></label><label class="flex items-center space-x-1.5 cursor-pointer"><input type="checkbox" ${item.stocked ? 'checked' : ''} onchange="toggleItemCheck('${ord.id}', '${item.id}', 'stocked', this.checked)" class="w-4 h-4 rounded accent-blue-500"><span class="${item.stocked ? 'text-blue-400 font-bold' : 'text-gray-400'} text-[11px]">Stocked</span></label></div></div>`).join('') : '<div class="text-xs text-gray-500 italic py-1">No items listed.</div>'}
               </div>
             </div>
           </div>
@@ -2215,6 +2215,10 @@
         alert('This order is not ready to be marked complete. Confirm all applicable stages first.');
         return;
       }
+      if (getOrderCategory(ord) === 'uniform' && !ord.items?.every(item=>item.stocked)) {
+        alert('Record the uniform items as Stocked before completing the order.');
+        return;
+      }
       ord.placed = true;
       if (vbopEligible) { ord.vbop = true; ord.vbopMeta = ord.vbopMeta || `Confirmed by ${activeUser || 'User'} on ${new Date().toLocaleString()}`; }
       else { ord.vbop = false; ord.vbopMeta = null; }
@@ -2235,6 +2239,12 @@
 
     function toggleOrderStage(orderId, stage, checked) {
       const ord = orders.find(x => x.id === orderId); if (!ord) return;
+      if (stage === 'stocked' && getOrderCategory(ord) === 'uniform') {
+        renderAll();
+        const changes = (ord.items || []).map(item=>({item,quantity:checked ? uniformArrivedQuantity(item) : 0,partial:checked && item.receivedPartial && !item.received}));
+        if (!changes.length || (checked && changes.some(change=>!change.quantity))) { alert('Record the quantity arrived for each item before stocking the order.'); return; }
+        return confirmUniformStock(ord,changes);
+      }
       if (stage === 'vbop' && !isVeltuffOrder(ord)) { alert('Only uniform / PPE orders marked as Veltuff can be added to VBOP.'); return; }
       const meta = `${checked ? 'Confirmed' : 'Unchecked'} by ${activeUser || 'User'} on ${new Date().toLocaleString()}`;
       if (stage === 'received') { ord.received = checked; if (ord.items) ord.items.forEach(i => { i.received = checked; if (checked) i.receivedPartial = false; }); } 
@@ -2251,9 +2261,155 @@
       else { ord[stage] = checked; } saveData(`Updated PO# ${ord.poNumber} status`);
     }
 
+
+    function uniformArrivedQuantity(item) {
+      if (item.received) {
+        const description = String(item.desc || item.name || '');
+        return Number(item.qty || description.match(/\bQty\s*:\s*(\d+)/i)?.[1] ||
+          description.match(/^\s*(\d+)\s*[×x]\s/i)?.[1] ||
+          description.match(/[×x]\s*(\d+)\s*\)?\s*$/i)?.[1] || 0);
+      }
+      if (!item.receivedPartial) return 0;
+      const match = String(item.partialQty || '').trim().match(/^(\d+)(?:\s*\/\s*(\d+))?$/);
+      const arrived = Number(match?.[1] || 0);
+      const ordered = Number(match?.[2] || item.qty || Infinity);
+      return Number.isSafeInteger(arrived) && arrived <= ordered ? arrived : 0;
+    }
+
+    function renderUniformPartialStock(order,item) {
+      if (!item.receivedPartial || item.received || getOrderCategory(order) !== 'uniform') return '';
+      const arrived = uniformArrivedQuantity(item);
+      const quantity = item.partialStockedQty || 0;
+      const choices = Array.from({length:Math.min(arrived,500)}, (_,index) => index+1);
+      return '<div class="flex items-center gap-1"><select aria-label="Partial quantity to stock" class="bg-gray-100 dark:bg-[#121212] border rounded px-1" onchange="changeUniformPartialStock(this)" data-order="'+safe(order.id)+'" data-item="'+safe(item.id)+'">'+
+        '<option value="">Qty</option>'+choices.map(n=>'<option value="'+n+'" '+(n===quantity?'selected':'')+'>'+n+'</option>').join('')+
+        '</select><label class="flex items-center gap-1 text-xs"><input type="checkbox" '+(quantity?'checked':'')+' onchange="changeUniformPartialStock(this)" data-order="'+safe(order.id)+'" data-item="'+safe(item.id)+'">Stocked</label></div>';
+    }
+
+    function changeUniformPartialStock(control) {
+      const {order:orderId,item:itemId} = control.dataset;
+      const order = orders.find(row=>row.id===orderId);
+      const item = order?.items?.find(row=>row.id===itemId);
+      if (!item || getOrderCategory(order) !== 'uniform') return;
+      const select = control.parentElement.closest('div').querySelector('select');
+      const quantity = control.type === 'checkbox' && !control.checked ? 0 : Number(select?.value || 0);
+      if (control === select && !item.partialStockedQty) return;
+      if (control.type === 'checkbox' && control.checked && !quantity) {
+        control.checked = false;
+        alert('Select how many arrived items you are stocking first.');
+        return;
+      }
+      renderAll();
+      confirmUniformStock(order,[{item,quantity,partial:true}]);
+    }
+
+    let uniformStockPromptOpen = false;
+    async function confirmUniformStock(order, changes) {
+      if (uniformStockPromptOpen || !canModifyItem(order)) return false;
+      uniformStockPromptOpen = true;
+      const token = safeStorageGet("amada-uniform-stock-github-session", "");
+      const headers = {Authorization:'Bearer '+token};
+      try {
+        if (!token) throw Error('Sign in to the Uniform App on this browser, then try again.');
+        const api = UNIFORM_ORDER_API.replace(/tracked-orders$/, 'workspace-stock');
+        const response = await fetch(api+'-ledger?order='+encodeURIComponent(order.id),{headers,cache:'no-store'});
+        if (!response.ok) throw Error('Could not check Uniform App stock. Check that you are signed in with stock access.');
+        const {lines} = await response.json();
+        const dialog = document.createElement('dialog');
+        dialog.className = 'rounded-xl p-5 bg-white dark:bg-[#1E1E1E] text-gray-900 dark:text-gray-100 max-w-md w-[90vw] max-h-[85vh] overflow-y-auto';
+        dialog.setAttribute('aria-label','Update Uniform App stock');
+        const title = document.createElement('h2');
+        title.className = 'font-bold text-lg mb-3';
+        title.textContent = 'Update Uniform App stock?';
+        dialog.append(title);
+        const button = (label,value) => {
+          const element = document.createElement('button');
+          element.type = 'button';
+          element.className = 'border rounded-lg px-3 py-2 text-sm';
+          element.textContent = label;
+          element.onclick = () => dialog.close(value);
+          return element;
+        };
+        for (const [index,change] of changes.entries()) {
+          const entry = lines[change.item.id];
+          const previous = entry?.quantity ?? 0;
+          const floor = entry?.historicalFloor || 0;
+          change.applied = previous;
+          change.target = Math.max(change.quantity,floor);
+          const row = document.createElement('div');
+          row.className = 'mb-3';
+          const name = document.createElement('p');
+          name.className = 'font-semibold';
+          name.textContent = change.item.desc || change.item.name || 'Order item';
+          row.append(name);
+          if (previous) {
+            const history = document.createElement('p');
+            history.className = 'text-gray-500 dark:text-gray-400 text-sm';
+            history.textContent = previous+' already recorded in Stock Overview.';
+            row.append(history);
+            if (previous > floor) row.append(button('Undo stock addition','undo:'+index));
+          }
+          const delta = change.target - previous;
+          const question = document.createElement('p');
+          question.textContent = delta > 0 ? 'Add '+delta+' more to Stock Overview?' :
+            delta < 0 ? 'Remove '+Math.abs(delta)+' from Stock Overview?' : 'Stock Overview quantity stays the same.';
+          row.append(question);
+          dialog.append(row);
+        }
+        const actions = document.createElement('div');
+        actions.className = 'flex flex-wrap gap-2 mt-4';
+        actions.append(button('Yes, update stock','yes'),button('No, Workspace only','no'),button('Cancel','cancel'));
+        dialog.append(actions);
+        document.body.append(dialog);
+        const choice = await new Promise(resolve=>{
+          dialog.addEventListener('close',()=>resolve(dialog.returnValue),{once:true});
+          dialog.showModal();
+        });
+        dialog.remove();
+        if (!choice || choice === 'cancel') return false;
+        const undo = choice.startsWith('undo:') ? changes[Number(choice.split(':')[1])] : null;
+        if (undo && !window.confirm('Undo this item’s stock addition in the Uniform App?')) return false;
+        const liveOrder = orders.find(row=>row.id===order.id);
+        if (!liveOrder || getOrderCategory(liveOrder) !== 'uniform' || !canModifyItem(liveOrder)) return false;
+        const updates = (undo ? [undo] : changes).map(change => {
+          const item = liveOrder.items.find(row=>row.id===change.item.id);
+          if (!item || (!undo && change.quantity > uniformArrivedQuantity(item))) {
+            throw Error('Arrival quantities changed. Reopen the stock controls and try again.');
+          }
+          return {change,item};
+        });
+        for (const {change,item} of updates) {
+          const floor = lines[item.id]?.historicalFloor || 0;
+          item.uniformStockTarget = undo ? floor : choice === 'yes' ? change.target : (item.uniformStockTarget ?? change.applied);
+          item.partialStockedQty = change.partial && !undo ? change.quantity : 0;
+          item.stocked = !undo && !change.partial && change.quantity > 0;
+        }
+        liveOrder.stocked = liveOrder.items.every(item=>item.stocked);
+        if (!await saveData('Updated uniform stock decision for PO# '+liveOrder.poNumber)) {
+          throw Error('Workspace could not sync the order. Check the connection before retrying.');
+        }
+        if (choice === 'yes' || undo) {
+          const sync = await fetch(api,{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+            body:JSON.stringify({force:true,token:cloudToken})});
+          if (!sync.ok) throw Error('The order was saved. Check the Uniform App Order Tracker to finish syncing stock.');
+          const result = await sync.json();
+          const issue = result.review?.find(row=>row.orderId===liveOrder.id && changes.some(change=>change.item.id===row.lineId));
+          if (issue) throw Error('The order was saved. Stock update needs review: '+issue.reason);
+        }
+        return true;
+      } catch(error) { alert(error.message); return false; }
+      finally { uniformStockPromptOpen = false; }
+    }
+
     function toggleItemCheck(orderId, itemId, field, checked) {
       const ord = orders.find(x => x.id === orderId); if (!ord || !ord.items) return; const it = ord.items.find(x => x.id === itemId);
       if (it) {
+        if (field === 'stocked' && getOrderCategory(ord) === 'uniform') {
+          renderAll();
+          const quantity = checked ? uniformArrivedQuantity(it) : 0;
+          if (checked && (!it.received || !quantity)) { alert('Mark the item arrived, or use the Partial Stocked control. Check its ordered quantity.'); return; }
+          return confirmUniformStock(ord,[{item:it,quantity,partial:false}]);
+        }
         it[field] = checked;
         if (field === 'received' && checked) it.receivedPartial = false;
         if (field === 'receivedPartial' && checked) it.received = false;
