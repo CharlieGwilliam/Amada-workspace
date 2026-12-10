@@ -2294,7 +2294,7 @@
       if (!item || getOrderCategory(order) !== 'uniform') return;
       const select = control.parentElement.closest('div').querySelector('select');
       const quantity = control.type === 'checkbox' && !control.checked ? 0 : Number(select?.value || 0);
-      if (control === select && !item.partialStockedQty) return;
+      if (control === select && !quantity) return;
       if (control.type === 'checkbox' && control.checked && !quantity) {
         control.checked = false;
         alert('Select how many arrived items you are stocking first.');
