@@ -194,7 +194,7 @@
       <button onclick="clearActiveFilter(); toggleMobileSidebar(false);" class="w-full flex items-center justify-between px-3.5 py-2.5 mb-2 rounded-xl text-xs font-bold bg-[#A6192E] text-white active:scale-95 transition shadow">
         <div class="flex items-center space-x-2"><i data-lucide="layers" class="w-4 h-4"></i><span>All Active Items</span></div><span id="allTasksCountBadge" class="bg-black/30 px-2 py-0.5 rounded-full text-[10px]">0</span>
       </button>
-      <button onclick="filterByStarred(); toggleMobileSidebar(false);" class="w-full flex items-center justify-between px-3.5 py-2.5 mb-4 rounded-xl text-xs font-bold bg-amber-500/20 text-amber-500 border border-amber-500/30 active:scale-95 transition">
+      <button id="starredFilterButton" onclick="filterByStarred(); toggleMobileSidebar(false);" class="w-full flex items-center justify-between px-3.5 py-2.5 mb-4 rounded-xl text-xs font-bold bg-amber-500/20 text-amber-500 border border-amber-500/30 active:scale-95 transition">
         <div class="flex items-center space-x-2"><i data-lucide="star" class="w-4 h-4 text-amber-400"></i><span>Starred Items</span></div><span id="starredCountBadge" class="bg-amber-500/30 px-2 py-0.5 rounded-full text-[10px] text-amber-300">0</span>
       </button>
 
@@ -1232,6 +1232,10 @@
       return true;
     }
 
+    function isStarredItem(item) { return item?.starred === true || item?.starred === 1 || item?.starred === "true" || item?.starred === "1"; }
+    function inCurrentWorkspace(item) { return !!item && (item.workspace || 'shared') === currentWorkspace && (currentWorkspace === 'shared' || item.owner === activeUser); }
+    function activeStarredTasks() { const sectionIds=new Set(getPersonalOrderedSections().map(section=>String(section.id))); return tasks.filter(task=>inCurrentWorkspace(task)&&!task.completed&&isStarredItem(task)&&sectionIds.has(String(task.sectionId))); }
+    function starredNotesInWorkspace() { return notes.filter(note=>inCurrentWorkspace(note)&&isStarredItem(note)); }
     function renderAll() {
       if (openLinkedOrder()) return;
       if (currentWorkspace === 'personal') tasks.forEach(task => { if (task && task.workspace === 'personal') task.assignees = []; });
@@ -1241,8 +1245,9 @@
       document.getElementById("allTasksCountBadge").innerText = activeList.length;
       const completedList = tasks.filter(t => t.completed && (t.workspace || 'shared') === currentWorkspace && (currentWorkspace === 'shared' || t.owner === activeUser));
       document.getElementById("completedCountBadge").innerText = completedList.length;
-      const starredList = tasks.filter(t => t.starred && (t.workspace || 'shared') === currentWorkspace && (currentWorkspace === 'shared' || t.owner === activeUser)).length + notes.filter(n => n.starred && (n.workspace || 'shared') === currentWorkspace && (currentWorkspace === 'shared' || n.owner === activeUser)).length;
+      const starredList = currentMainTab === 'notes' ? starredNotesInWorkspace().length : currentMainTab === 'tasks' ? activeStarredTasks().length : 0;
       document.getElementById("starredCountBadge").innerText = starredList;
+      document.getElementById("starredFilterButton").classList.toggle("hidden",currentMainTab === "orders");
       if (window.lucide && typeof window.lucide.createIcons === 'function') window.lucide.createIcons();
       initSortable();
     }
@@ -1380,7 +1385,7 @@
     }
 
     function filterByTag(id) { activeFilterType = "tag"; activeFilterId = id; renderAll(); }
-    function filterByStarred() { activeFilterType = "starred"; activeFilterId = "starred"; renderAll(); }
+    function filterByStarred() { if(currentMainTab === "orders")return; activeFilterType = "starred"; activeFilterId = "starred"; renderAll(); }
     function clearActiveFilter() { activeFilterType = null; activeFilterId = null; renderAll(); }
 
     function openNewSectionModal() {
@@ -1470,13 +1475,14 @@
       // Hide categories unchecked in the sidebar on the normal Tasks home board.
       // A category can still be opened directly from the sidebar while hidden.
       if (activeFilterType === "section") visibleSections = visibleSections.filter(s => s.id === activeFilterId);
+      else if(activeFilterType === "starred") { const starredSectionIds=new Set(activeStarredTasks().map(t=>String(t.sectionId)));visibleSections=visibleSections.filter(s=>starredSectionIds.has(String(s.id))); }
       else visibleSections = visibleSections.filter(s => s.showOnHome !== false);
 
       const mobileTabs = document.getElementById('mobileColumnTabs');
       if (!visibleSections.length) {
         activeMobileSectionId = "";
         if (mobileTabs) mobileTabs.innerHTML = '';
-        view.innerHTML = `<div class="text-center text-gray-500 text-sm py-10 px-4">No categories are currently shown on the home board. Tick a category in the sidebar to show it here.</div>`;
+        view.innerHTML = `<div class="text-center text-gray-500 text-sm py-10 px-4">${activeFilterType === "starred" ? "No starred active tasks." : "No categories are currently shown on the home board. Tick a category in the sidebar to show it here."}</div>`;
         destroySortableInstances();
         return;
       }
@@ -1484,7 +1490,7 @@
 
       if (mobileTabs) {
         mobileTabs.innerHTML = visibleSections.map(section => {
-          const count = tasks.filter(task => task.sectionId === section.id && !task.completed && (task.workspace || 'shared') === currentWorkspace && (currentWorkspace === 'shared' || task.owner === activeUser)).length;
+          const count = tasks.filter(task => task.sectionId === section.id && !task.completed && inCurrentWorkspace(task) && (activeFilterType !== "starred" || isStarredItem(task))).length;
           const active = String(section.id) === String(activeMobileSectionId);
           const tabTitle = String(section.title || '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
           return `<button type="button" onclick="selectMobileSection('${section.id}')" class="mobile-section-tab inline-flex items-center gap-2 px-3 rounded-xl border text-xs font-bold transition ${active ? 'bg-[#A6192E] border-[#A6192E] text-white' : 'bg-white dark:bg-[#1E1E1E] border-gray-200 dark:border-gray-800 text-gray-500 dark:text-gray-300'}">${tabTitle}<span class="text-[10px] rounded-full px-1.5 py-0.5 ${active ? 'bg-black/20 text-white' : 'bg-gray-100 dark:bg-[#252525] text-gray-400'}">${count}</span></button>`;
@@ -1495,7 +1501,7 @@
         let listTasks = tasks.filter(t => t.sectionId === s.id && !t.completed && (t.workspace || 'shared') === currentWorkspace && (currentWorkspace === 'shared' || t.owner === activeUser));
         if (activeFilterType === "assignee") listTasks = listTasks.filter(t => t.assignees && t.assignees.includes(activeFilterId));
         else if (activeFilterType === "tag") listTasks = listTasks.filter(t => t.tagId === activeFilterId);
-        else if (activeFilterType === "starred") listTasks = listTasks.filter(t => t.starred);
+        else if (activeFilterType === "starred") listTasks = listTasks.filter(isStarredItem);
         const taskSortMode = document.getElementById('taskSortInput')?.value || 'due-asc';
         const taskManualCompare = (a, b) => getTaskManualSortValue(a) - getTaskManualSortValue(b)
           || getTaskCreatedTimestamp(a) - getTaskCreatedTimestamp(b)
@@ -1564,7 +1570,7 @@
       return `
         <div id="task_${t.id}" data-task-id="${t.id}" onclick="if (!event.target.closest('button,input,label,a,select,textarea,.drag-handle')) openTaskDetailModal('${t.id}')" class="task-card group bg-gray-50 dark:bg-[#252525] hover:bg-gray-100 dark:hover:bg-[#2c2c2c] border border-gray-200 dark:border-gray-700/60 rounded-2xl p-3 flex flex-col space-y-2 shadow-sm relative transition">
           <div class="absolute top-1.5 right-1.5 flex items-center space-x-0.5 z-10 bg-gray-50/80 dark:bg-[#252525]/80 rounded-lg p-0.5">
-            <button onclick="event.stopPropagation(); toggleStarTask('${t.id}')" class="text-xs p-1 text-gray-400 hover:text-amber-400 shrink-0">${t.starred ? '⭐' : '☆'}</button>
+            <button onclick="event.stopPropagation(); toggleStarTask('${t.id}')" class="text-xs p-1 text-gray-400 hover:text-amber-400 shrink-0">${isStarredItem(t) ? '⭐' : '☆'}</button>
             <div class="task-drag-handle drag-handle p-1 text-gray-500 cursor-grab hover:text-white" title="Drag to move task"><i data-lucide="grip-vertical" class="w-3.5 h-3.5 pointer-events-none"></i></div>
           </div>
           ${t.dueDate ? `<div class="w-fit text-[10px] px-2.5 py-1 rounded-lg font-bold ${dueDateOverdue ? 'bg-red-500/15 text-red-400 border border-red-500/30' : 'bg-blue-500/10 text-blue-400 border border-blue-500/20'}">${dueDateOverdue ? 'DUE OVERDUE • ' : 'DUE • '}${formatOrderDate(t.dueDate)}</div>` : ''}${t.scheduledDate ? `<div class="w-fit text-[10px] px-2.5 py-1 rounded-lg font-bold ${plannedDateOverdue ? 'bg-amber-500/15 text-amber-600 dark:text-amber-300 border border-amber-500/30' : 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'}">${plannedDateOverdue ? 'PLANNED OVERDUE • ' : 'PLANNED • '}${formatOrderDate(t.scheduledDate)}</div>` : ''}
@@ -1610,7 +1616,7 @@
         e.target.value = ""; saveData(`New task added: ${title}`);
       }
     }
-    function toggleStarTask(id) { const t = tasks.find(x => x.id === id); if (t) { t.starred = !t.starred; saveData(); } }
+    function toggleStarTask(id) { const t = tasks.find(x => x.id === id); if (t) { t.starred = !isStarredItem(t); saveData(); } }
     function deleteTask(id) { tasks = tasks.filter(x => x.id !== id); saveData(); }
     function deleteNote(id) { notes = notes.filter(x => x.id !== id); saveData(); }
     function deleteOrder(id) { orders = orders.filter(x => x.id !== id); saveData(); }
@@ -1637,7 +1643,7 @@
       if (activeFilterType === "folder") filtered = filtered.filter(n => n.folderId === activeFilterId);
       else if (activeFilterType === "assignee") filtered = filtered.filter(n => n.assignees && n.assignees.includes(activeFilterId));
       else if (activeFilterType === "tag") filtered = filtered.filter(n => n.tagId === activeFilterId);
-      else if (activeFilterType === "starred") filtered = filtered.filter(n => n.starred);
+      else if (activeFilterType === "starred") filtered = starredNotesInWorkspace();
       else filtered = filtered.filter(n => (n.folderId || null) === (currentNoteFolderId || null)); 
 
       filtered = filtered.slice().sort((a, b) => (Number.isFinite(a.sortOrder) ? a.sortOrder : Number.MAX_SAFE_INTEGER) - (Number.isFinite(b.sortOrder) ? b.sortOrder : Number.MAX_SAFE_INTEGER));
@@ -1646,7 +1652,7 @@
         return `
         <div id="note_${n.id}" data-note-id="${n.id}" onclick="if (!event.target.closest('button,input,label,a,select,textarea,.drag-handle')) openNoteDetailModal('${n.id}')" class="note-card bg-white dark:bg-[#1E1E1E] border border-gray-200 dark:border-gray-800 rounded-2xl p-4 flex flex-col justify-between shadow-sm relative group transition hover:border-gray-400 dark:hover:border-gray-600">
           <div class="absolute top-2 right-2 flex items-center space-x-0.5 z-10 bg-white/80 dark:bg-[#1E1E1E]/80 rounded-lg p-0.5">
-            <button onclick="event.stopPropagation(); toggleStarNote('${n.id}')" class="text-xs p-1 text-gray-400 hover:text-amber-400 shrink-0">${n.starred ? '⭐' : '☆'}</button>
+            <button onclick="event.stopPropagation(); toggleStarNote('${n.id}')" class="text-xs p-1 text-gray-400 hover:text-amber-400 shrink-0">${isStarredItem(n) ? '⭐' : '☆'}</button>
             <div class="note-drag-handle drag-handle p-1 text-gray-500 cursor-grab hover:text-white" title="Drag to move note"><i data-lucide="grip-vertical" class="w-3.5 h-3.5 pointer-events-none"></i></div>
           </div>
           <div class="pr-12">
@@ -1664,7 +1670,7 @@
     }
 
     function getFolderOptionsHtml() { const getPath = (id) => getFolderBreadcrumbs(id).map(c => c.title).join(" / "); let html = `<option value="">Root (No Folder)</option>`; noteFolders.forEach(f => { html += `<option value="${f.id}">${getPath(f.id)}</option>`; }); return html; }
-    function toggleStarNote(id) { const n = notes.find(x => x.id === id); if (n) { n.starred = !n.starred; saveData(); } }
+    function toggleStarNote(id) { const n = notes.find(x => x.id === id); if (n) { n.starred = !isStarredItem(n); saveData(); } }
 
     function openNoteModal() {
       document.getElementById("noteFolderInput").innerHTML = getFolderOptionsHtml(); document.getElementById("noteFolderInput").value = currentNoteFolderId || "";
@@ -1684,7 +1690,7 @@
       const assigneeSection = document.getElementById("noteAssigneesSection");
       if (assigneeSection) assigneeSection.classList.toggle("hidden", !isSharedNote);
       document.getElementById("noteAssigneesContainer").innerHTML = isSharedNote ? users.map(u => `<label class="flex items-center space-x-1.5"><input type="checkbox" value="${u.name}" ${(n.assignees || []).includes(u.name) ? 'checked' : ''} class="assigneeCheck accent-[#A6192E]"><span>${u.name}</span></label>`).join('') : '';
-      document.getElementById("noteId").value = n.id; document.getElementById("noteTitleInput").value = n.title; document.getElementById("noteContentInput").value = n.content; document.getElementById("noteFolderInput").value = n.folderId || ""; document.getElementById("noteTagInput").value = n.tagId || ""; document.getElementById("noteStarInput").checked = !!n.starred;
+      document.getElementById("noteId").value = n.id; document.getElementById("noteTitleInput").value = n.title; document.getElementById("noteContentInput").value = n.content; document.getElementById("noteFolderInput").value = n.folderId || ""; document.getElementById("noteTagInput").value = n.tagId || ""; document.getElementById("noteStarInput").checked = isStarredItem(n);
       if (n.attachment) { tempFileState.note = n.attachment; document.getElementById("noteFileNameLabel").innerText = n.attachment.name; document.getElementById("noteFilePreviewContainer").classList.remove("hidden"); } else { removeUniversalFile('note'); }
       document.getElementById("noteModalTitle").innerHTML = `<i data-lucide="pencil" class="w-5 h-5 text-[#A6192E]"></i><span>Edit Keep Note</span>`; document.getElementById("noteModal").classList.remove("hidden"); if (window.lucide && typeof window.lucide.createIcons === 'function') window.lucide.createIcons();
     }
@@ -2420,6 +2426,7 @@
     }
 
     function switchMainTab(tab) {
+      if(tab === "orders" && activeFilterType === "starred"){activeFilterType=null;activeFilterId=null;}
       currentMainTab = tab;
       if (tab === "orders") refreshUniformPendingOrders();
       document.getElementById("tasksWrapper").classList.toggle("hidden", tab !== 'tasks'); document.getElementById("notesView").classList.toggle("hidden", tab !== 'notes'); document.getElementById("ordersView").classList.toggle("hidden", tab !== 'orders');
