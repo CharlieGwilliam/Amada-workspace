@@ -1842,13 +1842,108 @@
       if (wrap) wrap.classList.toggle('hidden', category !== 'uniform');
       if (category !== 'uniform' && check) check.checked = false;
     }
+    function purchaseOrderArrival(order) {
+      const groups = new Map();
+      const unassigned = [];
+      const items = order.items || [];
+      const parts = String(order.poNumber || '').split(/[,/&;]|\band\b/i).map(part => part.trim()).filter(Boolean);
+      for (const label of parts) {
+        const number = label.match(/\b(?:P\d{4,}|\d{5,})\b/i)?.[0] || '';
+        const key = (number || label).toLowerCase();
+        const supplier = number ? label.replace(number,'').replace(/^\s*PO\s*#?\s*/i,'').replace(/[^a-z0-9]+/gi,' ').trim().toLowerCase() : '';
+        if (!groups.has(key)) groups.set(key,{key,label,number,supplier,items:[]});
+      }
+      const separate = groups.size > 1;
+      const entries = [...groups.values()];
+      const marked = new Set(Array.isArray(order.purchaseOrdersReceived) ? order.purchaseOrdersReceived : []);
+      if (separate) {
+        for (const item of items) {
+          let group = groups.get(item.purchaseOrderKey);
+          if (!group) {
+            const text = String(item.desc || '');
+            const tokens = new Set(text.toLowerCase().match(/[a-z0-9]+/g) || []);
+            const byNumber = entries.filter(candidate => candidate.number && tokens.has(candidate.key));
+            const prefix = text.match(/^\s*[*•-]*\s*\(?\s*([^():]+?)\s*[):]/)?.[1] || '';
+            const supplier = prefix.replace(/[^a-z0-9]+/gi,' ').trim().toLowerCase();
+            const bySupplier = entries.filter(candidate => supplier && candidate.supplier === supplier);
+            if (byNumber.length === 1) group = byNumber[0];
+            else if (!byNumber.length && bySupplier.length === 1) group = bySupplier[0];
+          }
+          if (group) group.items.push(item);
+          else unassigned.push(item);
+        }
+        for (const group of entries) {
+          group.received = group.items.length ? group.items.every(item => !!item.received) :
+            marked.has(group.key) || (!order.purchaseOrdersReceived && !!order.received);
+          group.partial = !group.received && group.items.some(item => !!item.received || !!item.receivedPartial);
+        }
+      }
+      const allReceived = separate ? entries.every(group => group.received) && unassigned.every(item => !!item.received)
+        : items.length ? items.every(item => !!item.received) : !!order.received;
+      const anyReceived = items.some(item => !!item.received || !!item.receivedPartial) ||
+        (separate ? entries.some(group => group.received) : !!order.received);
+      return {groups:entries,unassigned,separate,allReceived,anyReceived};
+    }
+
+    function togglePurchaseOrderArrival(orderId,key,checked) {
+      const order = orders.find(row => String(row.id) === orderId);
+      if (!order || order.completed || !canModifyItem(order)) return;
+      const arrival = purchaseOrderArrival(order);
+      const group = arrival.separate && arrival.groups.find(row => row.key === key);
+      if (!group) return;
+      if (!checked && group.items.some(item => item.stocked || Number(item.partialStockedQty) > 0 || Number(item.uniformStockTarget) > 0)) {
+        renderOrders();
+        alert('Undo the stock entry for this PO before unmarking its delivery.');
+        return;
+      }
+      const received = new Set(order.purchaseOrdersReceived || arrival.groups.filter(row => row.received).map(row => row.key));
+      if (checked) received.add(key);
+      else received.delete(key);
+      order.purchaseOrdersReceived = [...received];
+      for (const item of group.items) {
+        item.received = checked;
+        if (checked) item.receivedPartial = false;
+      }
+      order.received = purchaseOrderArrival(order).allReceived;
+      saveData((checked ? 'Received PO# ' : 'Unchecked delivery for PO# ') + group.label);
+    }
+
+    function assignItemPurchaseOrder(orderId,itemId,key) {
+      const order = orders.find(row => String(row.id) === orderId);
+      if (!order || order.completed || !canModifyItem(order)) return;
+      const {groups} = purchaseOrderArrival(order);
+      const item = (order.items || []).find(row => String(row.id) === itemId);
+      if (!item || (key && !groups.some(group => group.key === key))) return;
+      if (key) item.purchaseOrderKey = key;
+      else delete item.purchaseOrderKey;
+      order.received = purchaseOrderArrival(order).allReceived;
+      saveData('Updated item PO on ' + order.poNumber);
+    }
+
+    function renderPurchaseOrderArrival(order,arrival,safe) {
+      const locked = order.completed || !canModifyItem(order);
+      return `<div class="space-y-1.5">${arrival.groups.map(group => `<label class="flex items-start gap-2 text-[11px]">
+        <input type="checkbox" ${group.received ? 'checked' : ''} ${locked ? 'disabled' : ''} data-order-id="${safe(order.id)}" data-po-key="${safe(group.key)}" onchange="togglePurchaseOrderArrival(this.dataset.orderId,this.dataset.poKey,this.checked)" class="mt-0.5 w-3.5 h-3.5 accent-emerald-500">
+        <span><strong>${safe(group.label)}</strong><small class="block ${group.received ? 'text-emerald-400' : group.partial ? 'text-amber-400' : 'text-gray-400'}">${group.received ? 'Arrived' : group.partial ? 'Partially arrived' : 'Awaiting delivery'}</small></span></label>`).join('')}
+        ${arrival.unassigned.length ? '<p class="text-[10px] text-amber-400">Choose a PO for unlinked lines in Order Items.</p>' : ''}</div>`;
+    }
+
+    function renderItemPurchaseOrder(order,item,arrival,safe) {
+      if (!arrival.separate) return '';
+      const current = arrival.groups.find(group => group.items.includes(item));
+      return `<label class="block mt-1 text-[10px] text-gray-500">Purchase order
+        <select data-order-id="${safe(order.id)}" data-item-id="${safe(item.id)}" onchange="assignItemPurchaseOrder(this.dataset.orderId,this.dataset.itemId,this.value)" ${order.completed || !canModifyItem(order) ? 'disabled' : ''} class="block max-w-full rounded border border-gray-300 dark:border-gray-700 bg-gray-50 dark:bg-[#151515] px-1.5 py-0.5">
+          <option value="" ${current ? '' : 'selected'}>Choose PO / auto-match</option>
+          ${arrival.groups.map(group => `<option value="${safe(group.key)}" ${group === current ? 'selected' : ''}>${safe(group.label)}</option>`).join('')}
+        </select></label>`;
+    }
+
     function getOrderStatus(order) {
       if (order.completed) return { label: 'Complete', className: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' };
       if (!order.placed) return { label: 'Needs placing', className: 'bg-red-500/15 text-red-400 border-red-500/30' };
       if (isVeltuffOrder(order) && !order.vbop) return { label: 'Needs adding to VBOP', className: 'bg-purple-500/15 text-purple-300 border-purple-500/30' };
       const items = Array.isArray(order.items) ? order.items : [];
-      const allReceived = items.length ? items.every(item => !!item.received) : !!order.received;
-      const anyReceived = items.length ? items.some(item => !!item.received || !!item.receivedPartial) : !!order.received;
+      const {allReceived,anyReceived} = purchaseOrderArrival(order);
       if (!allReceived) return anyReceived
         ? { label: 'Partially received', className: 'bg-amber-500/15 text-amber-300 border-amber-500/30' }
         : { label: 'Waiting for delivery', className: 'bg-blue-500/15 text-blue-300 border-blue-500/30' };
@@ -1976,7 +2071,7 @@
           ord.orderType = getOrderCategoryLabel(ord.orderCategory);
           ord.orderTitle = orderTitle; ord.placedBy = placedBy; ord.isVeltuff = isVeltuff; ord.notes = notesInput; ord.attachment = attachment;
           if (!isVeltuff) { ord.vbop = false; ord.vbopMeta = null; }
-          if (items.length > 0) { ord.items = items; ord.received=items.every(i=>!!i.received); ord.stocked=items.every(i=>!!i.stocked); }
+          if (items.length > 0) { ord.items = items; ord.received=purchaseOrderArrival(ord).allReceived; ord.stocked=items.every(i=>!!i.stocked); }
           saveData(`Edited PO# ${poNumber}`);
         }
       } else {
@@ -1988,7 +2083,7 @@
       closeOrderModal();
     }
     function toggleOrderItemsAccordion(orderId) { openAccordionsMap[orderId] = !openAccordionsMap[orderId]; renderOrders(); }
-    function updateItemPartialQty(orderId, itemId, qty) { const ord = orders.find(x => x.id === orderId); if (!ord || !ord.items) return; const it = ord.items.find(x => x.id === itemId); if (it) { it.partialQty = qty; if (qty && !it.receivedPartial) { it.receivedPartial = true; it.received = false; } else if (!qty) { it.receivedPartial = false; } ord.received = ord.items.every(i => i.received); saveData(`Updated item quantity on PO# ${ord.poNumber}`); } }
+    function updateItemPartialQty(orderId, itemId, qty) { const ord = orders.find(x => x.id === orderId); if (!ord || !ord.items) return; const it = ord.items.find(x => x.id === itemId); if (it) { it.partialQty = qty; if (qty && !it.receivedPartial) { it.receivedPartial = true; it.received = false; } else if (!qty) { it.receivedPartial = false; } ord.received = purchaseOrderArrival(ord).allReceived; saveData(`Updated item quantity on PO# ${ord.poNumber}`); } }
     
     const UNIFORM_ORDER_API = "https://amada-uniform-stock-test.eagersardine16.chatgpt.site/api/tracked-orders";
     const UNIFORM_ORDER_PREFIX = "uniform-pending-";
@@ -2132,8 +2227,7 @@
         }
         const items = Array.isArray(o.items) ? o.items : [];
         const hasItems = items.length > 0;
-        const allReceived = hasItems ? items.every(i => !!i.received) : !!o.received;
-        const anyReceived = hasItems ? items.some(i => !!i.received || !!i.receivedPartial) : !!o.received;
+        const {allReceived,anyReceived} = purchaseOrderArrival(o);
         const allStocked = hasItems ? items.every(i => !!i.stocked) : !!o.stocked;
         const progressMatches = progressMode === 'all'
           || (progressMode === 'awaiting' && !anyReceived)
@@ -2176,8 +2270,9 @@
     function renderOrderCardHtml(ord) {
       const items = Array.isArray(ord.items) ? ord.items : [];
       const hasItems = items.length > 0;
-      const allReceived = hasItems ? items.every(i => !!i.received) : !!ord.received;
-      const partialReceived = hasItems ? (items.some(i => i.received || i.receivedPartial) && !allReceived) : false;
+      const arrival = purchaseOrderArrival(ord);
+      const {allReceived} = arrival;
+      const partialReceived = arrival.anyReceived && !allReceived;
       const receivedCount = hasItems ? items.filter(i => i.received).length : 0;
       const stockedCount = hasItems ? items.filter(i => i.stocked).length : 0;
       const allStocked = hasItems ? stockedCount === items.length : !!ord.stocked;
@@ -2188,7 +2283,7 @@
       const veltuffEligible = isVeltuffOrder(ord);
       const status = getOrderStatus(ord);
       const orderTitle = ord.orderTitle || ord.title || 'Untitled order';
-      const poList = (ord.poNumber || '').split(/[,/&;]|\band\b/i).map(p => p.trim()).filter(Boolean);
+      const poList = arrival.groups.map(group => group.label);
       if (poList.length === 0) poList.push(ord.poNumber || 'N/A');
       const safe = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
       const gmailLink = po => `https://mail.google.com/mail/u/0/#search/${encodeURIComponent('in:anywhere "' + po + '"')}`;
@@ -2218,7 +2313,7 @@
             <div class="grid grid-cols-1 sm:grid-cols-2 ${veltuffEligible ? 'lg:grid-cols-5' : 'lg:grid-cols-4'} gap-2 text-xs">
               <label class="flex items-start space-x-2.5 p-2.5 rounded-xl bg-gray-50 dark:bg-[#131313] border border-gray-200 dark:border-gray-800 cursor-pointer"><input type="checkbox" ${ord.placed ? 'checked' : ''} onchange="toggleOrderStage('${ord.id}', 'placed', this.checked)" class="mt-0.5 w-4 h-4 accent-[#A6192E]"><div><div class="font-bold ${ord.placed ? 'text-gray-200' : 'text-gray-400'}">1. Order Placed</div><div class="text-[9px] text-gray-500">${ord.placed ? `Placed by ${safe(ord.placedBy || 'User')} on ${safe(formatOrderDate(ord.dateOrdered || ord.placedDate))}` : ''}</div></div></label>
               ${veltuffEligible ? `<label class="flex items-start space-x-2.5 p-2.5 rounded-xl bg-gray-50 dark:bg-[#131313] border border-gray-200 dark:border-gray-800 cursor-pointer"><input type="checkbox" ${ord.vbop ? 'checked' : ''} onchange="toggleOrderStage('${ord.id}', 'vbop', this.checked)" class="mt-0.5 w-4 h-4 accent-purple-600"><div><div class="font-bold ${ord.vbop ? 'text-purple-400' : 'text-gray-400'}">2. Added on VBOP</div><div class="text-[9px] text-gray-500">${safe(ord.vbopMeta || '')}</div></div></label>` : ''}
-              <div class="p-2.5 rounded-xl bg-gray-50 dark:bg-[#131313] border border-gray-200 dark:border-gray-800 space-y-1.5"><div class="font-bold text-gray-200">${veltuffEligible ? '3.' : '2.'} Order Received</div><div class="flex flex-col space-y-1"><label class="flex items-center space-x-2 cursor-pointer"><input type="checkbox" ${partialReceived ? 'checked' : ''} onchange="toggleOrderStage('${ord.id}', 'receivedPartial', this.checked)" class="w-3.5 h-3.5 accent-amber-500"><span class="text-[10px] ${partialReceived ? 'text-amber-400 font-semibold' : 'text-gray-400'}">Received (Partial)</span></label><label class="flex items-center space-x-2 cursor-pointer"><input type="checkbox" ${allReceived ? 'checked' : ''} onchange="toggleOrderStage('${ord.id}', 'received', this.checked)" class="w-3.5 h-3.5 accent-emerald-500"><span class="text-[10px] ${allReceived ? 'text-emerald-400 font-bold' : 'text-gray-400'}">Received (Full)</span></label></div><div class="text-[9px] text-gray-500 truncate">${safe(ord.receivedMeta || (allReceived ? 'All items received' : (partialReceived ? 'Partially arrived' : 'Awaiting delivery')))}</div></div>
+              <div class="p-2.5 rounded-xl bg-gray-50 dark:bg-[#131313] border border-gray-200 dark:border-gray-800 space-y-1.5"><div class="font-bold text-gray-200">${veltuffEligible ? '3.' : '2.'} Order Received</div>${arrival.separate ? renderPurchaseOrderArrival(ord,arrival,safe) : `<div class="flex flex-col space-y-1"><label class="flex items-center space-x-2 cursor-pointer"><input type="checkbox" ${partialReceived ? 'checked' : ''} onchange="toggleOrderStage('${ord.id}', 'receivedPartial', this.checked)" class="w-3.5 h-3.5 accent-amber-500"><span class="text-[10px] ${partialReceived ? 'text-amber-400 font-semibold' : 'text-gray-400'}">Received (Partial)</span></label><label class="flex items-center space-x-2 cursor-pointer"><input type="checkbox" ${allReceived ? 'checked' : ''} onchange="toggleOrderStage('${ord.id}', 'received', this.checked)" class="w-3.5 h-3.5 accent-emerald-500"><span class="text-[10px] ${allReceived ? 'text-emerald-400 font-bold' : 'text-gray-400'}">Received (Full)</span></label></div><div class="text-[9px] text-gray-500 truncate">${safe(ord.receivedMeta || (allReceived ? 'All items received' : (partialReceived ? 'Partially arrived' : 'Awaiting delivery')))}</div>`}</div>
               <label class="flex items-start space-x-2.5 p-2.5 rounded-xl bg-gray-50 dark:bg-[#131313] border border-gray-200 dark:border-gray-800 cursor-pointer"><input type="checkbox" ${allStocked ? 'checked' : ''} onchange="toggleOrderStage('${ord.id}', 'stocked', this.checked)" class="mt-0.5 w-4 h-4 accent-amber-500"><div><div class="font-bold ${allStocked ? 'text-amber-400' : 'text-gray-400'}">${veltuffEligible ? '4.' : '3.'} Added to Stock</div><div class="text-[9px] text-gray-500">${safe(ord.stockedMeta || '')}</div></div></label>
               <label class="flex items-start space-x-2.5 p-2.5 rounded-xl bg-gray-50 dark:bg-[#131313] border border-gray-200 dark:border-gray-800 cursor-pointer"><input type="checkbox" ${ord.emailed ? 'checked' : ''} onchange="toggleOrderStage('${ord.id}', 'emailed', this.checked)" class="mt-0.5 w-4 h-4 accent-blue-600"><div><div class="font-bold ${ord.emailed ? 'text-blue-400' : 'text-gray-400'}">${veltuffEligible ? '5.' : '4.'} Emailed & Complete</div><div class="text-[9px] text-gray-500">${safe(ord.emailedMeta || '')}</div></div></label>
             </div>
@@ -2227,7 +2322,7 @@
             <div class="bg-gray-50 dark:bg-[#151515] rounded-2xl border border-gray-200 dark:border-gray-800 overflow-hidden">
               <button onclick="toggleOrderItemsAccordion('${ord.id}')" class="w-full flex items-center justify-between p-3 hover:bg-gray-100 dark:hover:bg-[#1B1B1B]"><span class="text-xs font-bold flex items-center space-x-1.5"><i data-lucide="chevron-down" class="w-4 h-4 transition-transform duration-200 ${isAccordionOpen ? 'rotate-180' : ''}"></i><span>Order Items (${hasItems ? items.length : 0})</span></span><div class="flex items-center space-x-2 text-[10px]"><span class="bg-emerald-500/10 text-emerald-400 px-2 py-0.5 rounded-full font-semibold border border-emerald-500/20">Arrived: ${receivedCount}/${items.length}</span><span class="bg-amber-500/10 text-amber-400 px-2 py-0.5 rounded-full font-semibold border border-amber-500/20">Stocked: ${stockedCount}/${items.length}</span></div></button>
               <div class="${isAccordionOpen ? '' : 'hidden'} p-3 pt-0 border-t border-gray-200 dark:border-gray-800 space-y-2 mt-2">
-                ${hasItems ? items.map(item => `<div class="flex flex-col sm:flex-row sm:items-center justify-between p-2 rounded-xl bg-white dark:bg-[#1E1E1E] border border-gray-200 dark:border-gray-800 gap-2"><div class="flex items-start gap-2 w-full sm:w-1/3 min-w-0"><div class="rich-view text-xs font-medium min-w-0 flex-1 whitespace-pre-wrap break-words">${richDisplay(item.descRich||item.desc)}${item.note ? `<div class="mt-1 text-amber-400">${safe(item.note)}</div>` : ""}</div>${canModifyItem(ord)?`<button type="button" data-order-id="${safe(ord.id)}" data-item-id="${safe(item.id)}" onclick="openOrderItemEdit(this.dataset.orderId,this.dataset.itemId)" class="shrink-0 p-1 rounded-md text-gray-400 hover:text-[#A6192E] hover:bg-gray-100 dark:hover:bg-gray-800" title="Edit item" aria-label="Edit item">✎</button>`:''} </div><div class="flex flex-wrap items-center justify-center gap-2 w-full sm:w-1/3"><label class="flex items-center space-x-1.5 cursor-pointer"><input type="checkbox" ${item.receivedPartial ? 'checked' : ''} onchange="toggleItemCheck('${ord.id}', '${item.id}', 'receivedPartial', this.checked)" class="w-3.5 h-3.5 rounded accent-amber-500"><span class="${item.receivedPartial ? 'text-amber-400 font-semibold' : 'text-gray-500'} text-[10px] uppercase tracking-wide">Partial</span></label><input type="text" placeholder="Qty (3/7)" value="${safe(item.partialQty || '')}" onchange="updateItemPartialQty('${ord.id}', '${item.id}', this.value)" class="${item.receivedPartial ? 'opacity-100 w-20' : 'opacity-0 w-0 pointer-events-none'} transition-all duration-200 px-1.5 py-0.5 text-[10px] bg-gray-50 dark:bg-[#121212] border border-gray-300 dark:border-gray-700 rounded focus:outline-none focus:border-amber-500 text-center">${renderUniformPartialStock(ord,item,safe)}</div><div class="flex items-center justify-end space-x-3 w-full sm:w-1/3"><label class="flex items-center space-x-1.5 cursor-pointer"><input type="checkbox" ${item.received ? 'checked' : ''} onchange="toggleItemCheck('${ord.id}', '${item.id}', 'received', this.checked)" class="w-4 h-4 rounded accent-emerald-500"><span class="${item.received ? 'text-emerald-400 font-bold' : 'text-gray-400'} text-[11px]">Arrived</span></label><label class="flex items-center space-x-1.5 cursor-pointer"><input type="checkbox" ${item.stocked ? 'checked' : ''} onchange="toggleItemCheck('${ord.id}', '${item.id}', 'stocked', this.checked)" class="w-4 h-4 rounded accent-blue-500"><span class="${item.stocked ? 'text-blue-400 font-bold' : 'text-gray-400'} text-[11px]">Stocked</span></label></div></div>`).join('') : '<div class="text-xs text-gray-500 italic py-1">No items listed.</div>'}
+                ${hasItems ? items.map(item => `<div class="flex flex-col sm:flex-row sm:items-center justify-between p-2 rounded-xl bg-white dark:bg-[#1E1E1E] border border-gray-200 dark:border-gray-800 gap-2"><div class="flex items-start gap-2 w-full sm:w-1/3 min-w-0"><div class="rich-view text-xs font-medium min-w-0 flex-1 whitespace-pre-wrap break-words">${richDisplay(item.descRich||item.desc)}${renderItemPurchaseOrder(ord,item,arrival,safe)}${item.note ? `<div class="mt-1 text-amber-400">${safe(item.note)}</div>` : ""}</div>${canModifyItem(ord)?`<button type="button" data-order-id="${safe(ord.id)}" data-item-id="${safe(item.id)}" onclick="openOrderItemEdit(this.dataset.orderId,this.dataset.itemId)" class="shrink-0 p-1 rounded-md text-gray-400 hover:text-[#A6192E] hover:bg-gray-100 dark:hover:bg-gray-800" title="Edit item" aria-label="Edit item">✎</button>`:''} </div><div class="flex flex-wrap items-center justify-center gap-2 w-full sm:w-1/3"><label class="flex items-center space-x-1.5 cursor-pointer"><input type="checkbox" ${item.receivedPartial ? 'checked' : ''} onchange="toggleItemCheck('${ord.id}', '${item.id}', 'receivedPartial', this.checked)" class="w-3.5 h-3.5 rounded accent-amber-500"><span class="${item.receivedPartial ? 'text-amber-400 font-semibold' : 'text-gray-500'} text-[10px] uppercase tracking-wide">Partial</span></label><input type="text" placeholder="Qty (3/7)" value="${safe(item.partialQty || '')}" onchange="updateItemPartialQty('${ord.id}', '${item.id}', this.value)" class="${item.receivedPartial ? 'opacity-100 w-20' : 'opacity-0 w-0 pointer-events-none'} transition-all duration-200 px-1.5 py-0.5 text-[10px] bg-gray-50 dark:bg-[#121212] border border-gray-300 dark:border-gray-700 rounded focus:outline-none focus:border-amber-500 text-center">${renderUniformPartialStock(ord,item,safe)}</div><div class="flex items-center justify-end space-x-3 w-full sm:w-1/3"><label class="flex items-center space-x-1.5 cursor-pointer"><input type="checkbox" ${item.received ? 'checked' : ''} onchange="toggleItemCheck('${ord.id}', '${item.id}', 'received', this.checked)" class="w-4 h-4 rounded accent-emerald-500"><span class="${item.received ? 'text-emerald-400 font-bold' : 'text-gray-400'} text-[11px]">Arrived</span></label><label class="flex items-center space-x-1.5 cursor-pointer"><input type="checkbox" ${item.stocked ? 'checked' : ''} onchange="toggleItemCheck('${ord.id}', '${item.id}', 'stocked', this.checked)" class="w-4 h-4 rounded accent-blue-500"><span class="${item.stocked ? 'text-blue-400 font-bold' : 'text-gray-400'} text-[11px]">Stocked</span></label></div></div>`).join('') : '<div class="text-xs text-gray-500 italic py-1">No items listed.</div>'}
               </div>
             </div>
           </div>
@@ -2250,7 +2345,7 @@
       document.getElementById('verifyModalPo').innerText = ord.poNumber || 'PO';
       setChecked('verifyStagePlaced', ord.placed);
       setChecked('verifyStageVbop', vbopEligible && ord.vbop);
-      setChecked('verifyStageReceived', items.length ? items.every(item => !!item.received) : ord.received);
+      setChecked('verifyStageReceived', purchaseOrderArrival(ord).allReceived);
       setChecked('verifyStageEmailed', ord.emailed);
       setChecked('verifyStageStocked', items.length ? items.every(item => !!item.stocked) : ord.stocked);
       document.getElementById('orderCompleteModal').classList.remove('hidden');
@@ -2263,6 +2358,11 @@
     function confirmOrderCompletion() {
       const ord = orders.find(order => order.id === orderCompletionTargetId);
       if (!ord) { closeOrderCompleteModal(); return; }
+      const arrival = purchaseOrderArrival(ord);
+      if (arrival.separate && !arrival.allReceived) {
+        alert('Some purchase orders or items are still awaiting delivery.');
+        return;
+      }
       const checked = id => !!document.getElementById(id)?.checked;
       const vbopEligible = isVeltuffOrder(ord);
       const requirements = [checked('verifyStagePlaced'), checked('verifyStageReceived'), checked('verifyStageEmailed'), checked('verifyStageStocked')];
@@ -2493,7 +2593,7 @@
         if (field === 'received' && checked) it.receivedPartial = false;
         if (field === 'receivedPartial' && checked) it.received = false;
         if (field === 'receivedPartial' && !checked) it.partialQty = ""; 
-        ord.received = ord.items.every(i => i.received); ord.stocked = ord.items.every(i => i.stocked); if(field === "stocked") ord.stockedMeta = ord.stocked ? `Confirmed by ${activeUser || "User"} on ${new Date().toLocaleString()}` : null; saveData(`Updated items on PO# ${ord.poNumber}`);
+        ord.received = purchaseOrderArrival(ord).allReceived; ord.stocked = ord.items.every(i => i.stocked); if(field === "stocked") ord.stockedMeta = ord.stocked ? `Confirmed by ${activeUser || "User"} on ${new Date().toLocaleString()}` : null; saveData(`Updated items on PO# ${ord.poNumber}`);
       }
     }
 
