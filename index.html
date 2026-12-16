@@ -419,7 +419,7 @@
     </div>
   </div>
 
-  <div id="tagModal" class="hidden fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4"><div class="bg-white dark:bg-[#1E1E1E] border border-gray-200 dark:border-gray-800 rounded-3xl max-w-sm w-full p-5 shadow-2xl"><h3 id="tagModalTitle" class="text-base font-bold mb-3">Create Tag</h3><input type="hidden" id="tagIdInput"><input type="text" id="tagTitleInput" placeholder="Tag Name" class="w-full bg-gray-100 dark:bg-[#121212] border border-gray-300 dark:border-gray-700 rounded-xl p-2.5 text-sm mb-3 focus:outline-none"><label class="block text-xs text-gray-400 mb-1">Color</label><input type="color" id="tagColorInput" value="#A6192E" class="w-full h-9 rounded-xl border-none cursor-pointer mb-4"><div class="flex justify-end space-x-2"><button onclick="closeTagModal()" class="px-3 py-1.5 text-xs text-gray-400">Cancel</button><button onclick="saveCustomTag()" class="px-4 py-1.5 bg-[#A6192E] text-white text-xs font-semibold rounded-xl">Save</button></div></div></div>
+  <div id="tagModal" role="dialog" aria-modal="true" aria-labelledby="tagModalTitle" class="hidden fixed inset-0 bg-black/75 z-50 flex items-center justify-center p-4"><div class="bg-white dark:bg-[#1E1E1E] border border-gray-200 dark:border-gray-800 rounded-3xl max-w-sm w-full p-5 shadow-2xl"><h3 id="tagModalTitle" class="text-base font-bold mb-3">Create Tag</h3><input type="hidden" id="tagIdInput"><input type="text" id="tagTitleInput" aria-label="Tag name" placeholder="Tag Name" class="w-full bg-gray-100 dark:bg-[#121212] border border-gray-300 dark:border-gray-700 rounded-xl p-2.5 text-sm mb-3 focus:outline-none"><label for="tagColorInput" class="block text-xs text-gray-400 mb-1">Colour</label><input type="color" id="tagColorInput" value="#A6192E" class="w-full h-9 rounded-xl border-none cursor-pointer mb-4"><div class="flex justify-end space-x-2"><button onclick="closeTagModal()" class="px-3 py-1.5 text-xs text-gray-400">Cancel</button><button onclick="saveCustomTag()" class="px-4 py-1.5 bg-[#A6192E] text-white text-xs font-semibold rounded-xl">Save</button></div></div></div>
 
   <div id="orderCompleteModal" class="hidden fixed inset-0 bg-black/80 z-50 flex items-center justify-center p-3 sm:p-4 overflow-y-auto"><div class="bg-white dark:bg-[#1E1E1E] border border-gray-200 dark:border-gray-800 rounded-3xl max-w-lg w-full p-5 md:p-6 shadow-2xl my-auto"><div class="flex items-center justify-between mb-3 border-b border-gray-200 dark:border-gray-800 pb-2"><h3 class="text-base font-bold text-emerald-500">Verify Completion</h3><button onclick="closeOrderCompleteModal()" class="text-gray-400 hover:text-white"><i data-lucide="x" class="w-5 h-5"></i></button></div><div class="space-y-4 text-xs"><p class="text-gray-300">Confirm milestones for <strong id="verifyModalPo" class="text-white">PO</strong>:</p><div class="space-y-2 bg-gray-50 dark:bg-[#141414] p-3.5 rounded-2xl"><label class="flex items-center space-x-3 cursor-pointer py-1"><input type="checkbox" id="verifyStagePlaced" class="w-4 h-4 accent-[#A6192E]"><span class="font-bold">1. Placed</span></label><label class="flex items-center space-x-3 cursor-pointer py-1"><input type="checkbox" id="verifyStageVbop" class="w-4 h-4 accent-purple-600"><span class="font-bold">2. VBOP</span></label><label class="flex items-center space-x-3 cursor-pointer py-1"><input type="checkbox" id="verifyStageReceived" class="w-4 h-4 accent-emerald-600"><span class="font-bold">3. Received</span></label><label class="flex items-center space-x-3 cursor-pointer py-1"><input type="checkbox" id="verifyStageStocked" class="w-4 h-4 accent-amber-500"><span class="font-bold">4. Stocked</span></label><label class="flex items-center space-x-3 cursor-pointer py-1"><input type="checkbox" id="verifyStageEmailed" class="w-4 h-4 accent-blue-600"><span class="font-bold">5. Emailed</span></label></div><div class="flex justify-end space-x-2 pt-3 border-t border-gray-800"><button type="button" onclick="closeOrderCompleteModal()" class="px-4 py-2.5 text-xs text-gray-400">Cancel</button><button type="button" onclick="confirmOrderCompletion()" class="px-5 py-2.5 bg-emerald-600 text-white font-bold rounded-xl shadow">Confirm</button></div></div></div></div>
 
@@ -1261,9 +1261,44 @@
       container.innerHTML = displayUsers.map(u => `<div onclick="filterByAssignee('${u.name}'); toggleMobileSidebar(false);" class="flex items-center justify-between p-2 rounded-xl hover:bg-gray-200 dark:hover:bg-gray-800 cursor-pointer text-xs"><div class="flex items-center space-x-2"><div class="w-6 h-6 rounded-full bg-[#A6192E] text-white flex items-center justify-center font-bold text-xs">${u.name.charAt(0)}</div><span>${u.name}</span></div></div>`).join('');
     }
     
+    function tagHtml(value) {
+      return String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+    }
+
+    function tagColor(value) {
+      return /^#[0-9a-f]{6}$/i.test(value || '') ? value : '#A6192E';
+    }
+
     function renderTagsSidebar() {
-      const container = document.getElementById("tagsSidebar"); if (!container) return;
-      container.innerHTML = sharedTags.map(t => `<div class="group flex items-center justify-between p-2 rounded-xl hover:bg-gray-200 dark:hover:bg-gray-800 cursor-pointer text-xs"><div class="flex items-center space-x-2 flex-1 truncate" onclick="filterByTag('${t.id}'); toggleMobileSidebar(false);"><div class="w-3 h-3 rounded-full" style="background-color: ${t.color}"></div><span class="truncate">${t.title}</span></div><button onclick="event.stopPropagation(); deleteTag('${t.id}')" class="w-9 h-9 inline-flex items-center justify-center rounded-lg text-gray-500 hover:text-red-400 hover:bg-red-500/10"><i data-lucide="trash-2" class="w-4 h-4"></i></button></div>`).join('');
+      const container = document.getElementById("tagsSidebar");
+      if (!container) return;
+      container.innerHTML = sharedTags.map(tag => {
+        const id = tagHtml(tag.id);
+        const title = tagHtml(tag.title);
+        return `<div data-tag-id="${id}" class="group flex items-center justify-between p-2 rounded-xl hover:bg-gray-200 dark:hover:bg-gray-800 text-xs">
+          <button type="button" data-tag-action="filter" class="flex items-center gap-2 flex-1 min-w-0 text-left">
+            <span class="w-3 h-3 shrink-0 rounded-full" style="background-color: ${tagColor(tag.color)}"></span>
+            <span class="truncate">${title}</span>
+          </button>
+          <div class="flex items-center gap-0.5 shrink-0">
+            <button type="button" data-tag-action="edit" aria-label="Edit tag ${title}" title="Edit tag" class="w-9 h-9 inline-flex items-center justify-center rounded-lg text-gray-500 hover:text-blue-400 hover:bg-gray-300 dark:hover:bg-gray-700"><i data-lucide="pencil" class="w-4 h-4"></i></button>
+            <button type="button" data-tag-action="delete" aria-label="Delete tag ${title}" title="Delete tag" class="w-9 h-9 inline-flex items-center justify-center rounded-lg text-gray-500 hover:text-red-400 hover:bg-red-500/10"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+          </div>
+        </div>`;
+      }).join('');
+      container.onclick = event => {
+        const button = event.target.closest('[data-tag-action]');
+        const row = button?.closest('[data-tag-id]');
+        if (!row) return;
+        const tag = sharedTags.find(item => String(item.id) === row.dataset.tagId);
+        if (!tag) return;
+        if (button.dataset.tagAction === 'edit') openEditTagModal(tag.id);
+        else if (button.dataset.tagAction === 'delete') deleteTag(tag.id);
+        else {
+          filterByTag(tag.id);
+          toggleMobileSidebar(false);
+        }
+      };
     }
 
     function renderSectionsSidebar() {
@@ -1324,7 +1359,7 @@
     function populateTagSelect(selectId, selectedId = "") {
       const select = document.getElementById(selectId);
       if (!select) return;
-      select.innerHTML = `<option value="">No Tag</option>` + sharedTags.map(tag => `<option value="${tag.id}">${tag.title}</option>`).join('');
+      select.innerHTML = `<option value="">No Tag</option>` + sharedTags.map(tag => `<option value="${tagHtml(tag.id)}">${tagHtml(tag.title)}</option>`).join('');
       select.value = selectedId || "";
     }
 
@@ -1340,6 +1375,19 @@
       if (window.lucide && typeof window.lucide.createIcons === 'function') window.lucide.createIcons();
     }
 
+    function openEditTagModal(id) {
+      const tag = sharedTags.find(item => String(item.id) === String(id));
+      if (!tag) return;
+      openNewTagModal();
+      document.getElementById("tagIdInput").value = String(tag.id);
+      const titleInput = document.getElementById("tagTitleInput");
+      titleInput.value = tag.title;
+      document.getElementById("tagColorInput").value = tagColor(tag.color);
+      document.getElementById("tagModalTitle").textContent = "Edit Tag";
+      titleInput.focus();
+      titleInput.select();
+    }
+
     function closeTagModal() {
       const modal = document.getElementById("tagModal");
       if (modal) modal.classList.add("hidden");
@@ -1349,9 +1397,9 @@
     function saveCustomTag() {
       const id = document.getElementById("tagIdInput").value;
       const title = document.getElementById("tagTitleInput").value.trim();
-      const color = document.getElementById("tagColorInput").value || "#A6192E";
+      const color = tagColor(document.getElementById("tagColorInput").value);
       if (!title) { alert("Please enter a tag name."); document.getElementById("tagTitleInput").focus(); return; }
-      const duplicate = sharedTags.find(tag => tag.title.trim().toLowerCase() === title.toLowerCase() && tag.id !== id);
+      const duplicate = sharedTags.find(tag => tag.title.trim().toLowerCase() === title.toLowerCase() && String(tag.id) !== id);
       if (duplicate) { alert("A tag with that name already exists."); return; }
       let savedTag;
       if (id) {
@@ -1582,7 +1630,7 @@
           <div class="flex flex-wrap items-center justify-between gap-1.5 pt-1.5 border-t border-gray-200/50 dark:border-gray-700/50">
             <div class="flex flex-wrap items-center gap-1">
               ${section ? `<span class="text-[9px] px-2 py-0.5 rounded-full bg-gray-200 dark:bg-gray-800 text-gray-400 font-semibold">${section.title}</span>` : ''}
-              ${tag ? `<span class="text-[9px] px-2 py-0.5 rounded-full text-white font-bold" style="background-color: ${tag.color}">${tag.title}</span>` : ''}
+              ${tag ? `<span class="text-[9px] px-2 py-0.5 rounded-full text-white font-bold" style="background-color: ${tagColor(tag.color)}">${tagHtml(tag.title)}</span>` : ''}
 
               ${t.assignees && currentWorkspace === 'shared' ? t.assignees.map(a => `<span class="text-[9px] bg-gray-200 dark:bg-gray-800 text-gray-400 px-1.5 py-0.5 rounded-full">${a}</span>`).join('') : ''}
             </div>
@@ -1661,7 +1709,7 @@
           </div>
           ${getAttachmentBadgeHTML('note', n)}
           <div class="flex flex-wrap items-center justify-between gap-1.5 pt-3 mt-auto border-t border-gray-100 dark:border-gray-800">
-             <div class="flex flex-wrap items-center gap-1">${folder ? `<span class="text-[9px] px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-400 font-semibold flex items-center"><i data-lucide="folder" class="w-3 h-3 mr-1"></i>${folder.title}</span>` : ''}${tag ? `<span class="text-[9px] px-2 py-0.5 rounded-full text-white font-bold" style="background-color: ${tag.color}">${tag.title}</span>` : ''}</div>
+             <div class="flex flex-wrap items-center gap-1">${folder ? `<span class="text-[9px] px-2 py-0.5 rounded-full bg-blue-500/20 text-blue-400 font-semibold flex items-center"><i data-lucide="folder" class="w-3 h-3 mr-1"></i>${folder.title}</span>` : ''}${tag ? `<span class="text-[9px] px-2 py-0.5 rounded-full text-white font-bold" style="background-color: ${tagColor(tag.color)}">${tagHtml(tag.title)}</span>` : ''}</div>
              ${canEdit ? `<div class="flex items-center space-x-1"><button onclick="openEditNoteModal('${n.id}')" class="text-gray-400 hover:text-white p-1"><i data-lucide="pencil" class="w-3.5 h-3.5"></i></button><button onclick="deleteNote('${n.id}')" class="text-gray-500 hover:text-red-400 p-1"><i data-lucide="trash-2" class="w-3.5 h-3.5"></i></button></div>` : ''}
           </div>
         </div>
