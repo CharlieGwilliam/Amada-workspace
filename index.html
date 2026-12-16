@@ -2315,14 +2315,22 @@
     async function confirmUniformStock(order, changes) {
       if (uniformStockPromptOpen || !canModifyItem(order)) return false;
       uniformStockPromptOpen = true;
-      const token = safeStorageGet("amada-uniform-stock-github-session", "");
-      const headers = {Authorization:'Bearer '+token};
+      const token = cloudToken;
+      const headers = {Authorization:'Workspace '+token};
+      const api = UNIFORM_ORDER_API.replace(/tracked-orders$/, 'workspace-stock');
       try {
-        if (!token) throw Error('Sign in to the Uniform App on this browser, then try again.');
-        const api = UNIFORM_ORDER_API.replace(/tracked-orders$/, 'workspace-stock');
-        const response = await fetch(api+'-ledger?order='+encodeURIComponent(order.id),{headers,cache:'no-store'});
-        if (!response.ok) throw Error('Could not check Uniform App stock. Check that you are signed in with stock access.');
-        const {lines} = await response.json();
+        // Show the choice immediately; stock history loads independently.
+        // No must work without a separate Uniform login or connection.
+        let lines = null;
+        const ledger = (async () => {
+          if (!token) return null;
+          try {
+            const response = await fetch(api+'-ledger?order='+encodeURIComponent(order.id),{headers,cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(10000)});
+            if (!response.ok) return null;
+            const data = await response.json();
+            return data.lines && typeof data.lines === 'object' ? data.lines : null;
+          } catch { return null; }
+        })();
         const dialog = document.createElement('dialog');
         dialog.className = 'rounded-xl p-5 bg-white dark:bg-[#1E1E1E] text-gray-900 dark:text-gray-100 max-w-md w-[90vw] max-h-[85vh] overflow-y-auto';
         dialog.setAttribute('aria-label','Update Uniform App stock');
@@ -2338,32 +2346,41 @@
           element.onclick = () => dialog.close(value);
           return element;
         };
+        const rows = [];
         for (const [index,change] of changes.entries()) {
-          const entry = lines[change.item.id];
-          const previous = entry?.quantity ?? 0;
-          const floor = entry?.historicalFloor || 0;
-          change.applied = previous;
-          change.target = Math.max(change.quantity,floor);
           const row = document.createElement('div');
           row.className = 'mb-3';
           const name = document.createElement('p');
           name.className = 'font-semibold';
           name.textContent = change.item.desc || change.item.name || 'Order item';
           row.append(name);
-          if (previous) {
-            const history = document.createElement('p');
-            history.className = 'text-gray-500 dark:text-gray-400 text-sm';
-            history.textContent = previous+' already recorded in Stock Overview.';
-            row.append(history);
-            if (previous > floor) row.append(button('Undo stock addition','undo:'+index));
-          }
-          const delta = change.target - previous;
+          const history = document.createElement('p');
+          history.className = 'text-gray-500 dark:text-gray-400 text-sm';
+          history.textContent = 'Checking stock history…';
           const question = document.createElement('p');
-          question.textContent = delta > 0 ? 'Add '+delta+' more to Stock Overview?' :
-            delta < 0 ? 'Remove '+Math.abs(delta)+' from Stock Overview?' : 'Stock Overview quantity stays the same.';
-          row.append(question);
+          question.textContent = change.quantity ? 'Update Stock Overview to reflect this delivery?' : 'Update Stock Overview for this change?';
+          row.append(history,question);
+          rows.push({index,change,row,history,question});
           dialog.append(row);
         }
+        ledger.then(result => {
+          lines = result;
+          for (const {index,change,row,history,question} of rows) {
+            if (!lines) {
+              history.textContent = 'Stock history is unavailable. You can still choose Workspace only.';
+              continue;
+            }
+            const entry = lines[change.item.id];
+            const previous = entry?.quantity ?? 0;
+            const floor = entry?.historicalFloor || 0;
+            change.target = Math.max(change.quantity,floor);
+            history.textContent = previous ? previous+' already recorded in Stock Overview.' : '';
+            if (previous > floor) row.insertBefore(button('Undo stock addition','undo:'+index),question);
+            const delta = change.target - previous;
+            question.textContent = delta > 0 ? 'Add '+delta+' more to Stock Overview?' :
+              delta < 0 ? 'Remove '+Math.abs(delta)+' from Stock Overview?' : 'Stock Overview quantity stays the same.';
+          }
+        });
         const actions = document.createElement('div');
         actions.className = 'flex flex-wrap gap-2 mt-4';
         actions.append(button('Yes, update stock','yes'),button('No, Workspace only','no'),button('Cancel','cancel'));
@@ -2376,6 +2393,12 @@
         dialog.remove();
         if (!choice || choice === 'cancel') return false;
         const undo = choice.startsWith('undo:') ? changes[Number(choice.split(':')[1])] : null;
+        if (choice === 'yes' || undo) {
+          lines = await ledger;
+          if (!lines) throw Error('Could not connect to Uniform stock. Try again, or choose No to update Workspace only.');
+          for (const change of changes) change.target = Math.max(change.quantity,lines[change.item.id]?.historicalFloor || 0);
+        }
+        if (token !== cloudToken || !activeUser) return false;
         if (undo && !window.confirm('Undo this item’s stock addition in the Uniform App?')) return false;
         const liveOrder = orders.find(row=>row.id===order.id);
         if (!liveOrder || getOrderCategory(liveOrder) !== 'uniform' || !canModifyItem(liveOrder)) return false;
@@ -2387,8 +2410,8 @@
           return {change,item};
         });
         for (const {change,item} of updates) {
-          const floor = lines[item.id]?.historicalFloor || 0;
-          item.uniformStockTarget = undo ? floor : choice === 'yes' ? change.target : (item.uniformStockTarget ?? change.applied);
+          const floor = lines?.[item.id]?.historicalFloor || 0;
+          item.uniformStockTarget = undo ? floor : choice === 'yes' ? change.target : 'preserve';
           item.partialStockedQty = change.partial && !undo ? change.quantity : 0;
           item.stocked = !undo && !change.partial && change.quantity > 0;
         }
@@ -2398,7 +2421,7 @@
         }
         if (choice === 'yes' || undo) {
           const sync = await fetch(api,{method:'POST',headers:{...headers,'Content-Type':'application/json'},
-            body:JSON.stringify({force:true,token:cloudToken})});
+            credentials:'omit',body:JSON.stringify({force:true})});
           if (!sync.ok) throw Error('The order was saved. Check the Uniform App Order Tracker to finish syncing stock.');
           const result = await sync.json();
           const issue = result.review?.find(row=>row.orderId===liveOrder.id && changes.some(change=>change.item.id===row.lineId));
