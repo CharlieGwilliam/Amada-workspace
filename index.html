@@ -1989,16 +1989,22 @@
     }
 
     function getOrderStatus(order) {
-      if (order.completed) return { label: 'Complete', className: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' };
-      if (!order.placed) return { label: 'Needs placing', className: 'bg-red-500/15 text-red-400 border-red-500/30' };
-      if (isVeltuffOrder(order) && !order.vbop) return { label: 'Needs adding to VBOP', className: 'bg-purple-500/15 text-purple-300 border-purple-500/30' };
-      const items = Array.isArray(order.items) ? order.items : [];
       const {allReceived,anyReceived,allStocked} = purchaseOrderArrival(order);
+      return orderStageStatus({
+        completed:order.completed, placed:order.placed, veltuff:isVeltuffOrder(order),
+        vbop:order.vbop, allReceived, anyReceived, allStocked, emailed:order.emailed,
+      });
+    }
+
+    function orderStageStatus({completed,placed,veltuff,vbop,allReceived,anyReceived,allStocked,emailed}) {
+      if (completed) return { label: 'Complete', className: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' };
+      if (!placed) return { label: 'Needs placing', className: 'bg-red-500/15 text-red-400 border-red-500/30' };
+      if (veltuff && !vbop) return { label: 'Needs adding to VBOP', className: 'bg-purple-500/15 text-purple-300 border-purple-500/30' };
       if (!allReceived) return anyReceived
         ? { label: 'Partially received', className: 'bg-amber-500/15 text-amber-300 border-amber-500/30' }
         : { label: 'Waiting for delivery', className: 'bg-blue-500/15 text-blue-300 border-blue-500/30' };
       if (!allStocked) return { label: 'Needs adding to stock', className: 'bg-amber-500/15 text-amber-300 border-amber-500/30' };
-      if (!order.emailed) return { label: 'Needs email: order complete', className: 'bg-blue-500/15 text-blue-300 border-blue-500/30' };
+      if (!emailed) return { label: 'Needs email: order complete', className: 'bg-blue-500/15 text-blue-300 border-blue-500/30' };
       return { label: 'Complete', className: 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' };
     }
     function ensureOrderExpansionState() {
@@ -2329,7 +2335,6 @@
       const category = getOrderCategory(ord);
       const categoryLabel = getOrderCategoryLabel(category);
       const veltuffEligible = isVeltuffOrder(ord);
-      const status = getOrderStatus(ord);
       const orderTitle = ord.orderTitle || ord.title || 'Untitled order';
       const poList = arrival.groups.map(group => group.label);
       if (poList.length === 0) poList.push(ord.poNumber || 'N/A');
@@ -2346,7 +2351,19 @@
             </div>
             <div class="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3">
               <div class="font-bold text-sm text-gray-900 dark:text-gray-100 min-w-0 flex-1 truncate">${safe(orderTitle)}</div>
-              <span class="inline-flex w-fit text-[10px] font-bold px-2.5 py-1 rounded-full border ${status.className}">${status.label}</span>
+              <div class="flex flex-wrap gap-1.5 sm:justify-end" aria-label="Delivery statuses">
+                ${arrival.separate ? arrival.groups.map(group => {
+                  const status = orderStageStatus({
+                    completed:ord.completed, placed:group.placed, veltuff:veltuffEligible, vbop:group.vbop,
+                    allReceived:group.received, anyReceived:group.partial || group.received,
+                    allStocked:group.stocked, emailed:group.emailed,
+                  });
+                  return `<span title="${safe(group.label)}" class="inline-flex items-center gap-1.5 w-fit text-[10px] font-bold px-2.5 py-1 rounded-full border ${status.className}">${safe(group.number || group.label)} · ${status.label}</span>`;
+                }).join('') : (() => {
+                  const status = getOrderStatus(ord);
+                  return `<span class="inline-flex w-fit text-[10px] font-bold px-2.5 py-1 rounded-full border ${status.className}">${status.label}</span>`;
+                })()}
+              </div>
             </div>
             <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[10px] text-gray-500 dark:text-gray-400">
               <span>Ordered by <strong class="text-gray-800 dark:text-gray-200">${safe(ord.placedBy || 'Unknown')}</strong></span>
