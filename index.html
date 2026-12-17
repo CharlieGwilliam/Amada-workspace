@@ -1648,12 +1648,15 @@
 
     function handleTaskCheckAnimation(id, checkboxEl) {
       const titleEl = document.getElementById(`task_title_${id}`); if (titleEl) titleEl.classList.add('strikethrough-active');
-      setTimeout(() => {
-        const t = tasks.find(x => x.id === id);
-        if (t) { t.completed = true; if (!Array.isArray(t.history)) t.history = []; t.history.unshift({ action: `Marked completed`, user: activeUser || "User", date: new Date().toLocaleString() }); saveData(`Completed task: ${t.title}`); }
-      }, 350);
+      const actor = activeUser;
+      const t = tasks.find(x => x.id === id);
+      if (!actor || !cloudToken || !t || t.completed) return;
+      t.completed = true; t.completedBy = actor; t.completedAt = new Date().toISOString();
+      if (!Array.isArray(t.history)) t.history = [];
+      t.history.unshift({ action: 'Marked completed', user: actor, date: new Date().toLocaleString() });
+      saveData(`Completed task: ${t.title}`);
     }
-    function restoreTask(id) { const t = tasks.find(x => x.id === id); if (t) { t.completed = false; if (!Array.isArray(t.history)) t.history = []; t.history.unshift({ action: `Restored to active board`, user: activeUser || "User", date: new Date().toLocaleString() }); saveData(`Restored task: ${t.title}`); } }
+    function restoreTask(id) { const t = tasks.find(x => x.id === id); if (t) { t.completed = false; delete t.completedBy; delete t.completedAt; if (!Array.isArray(t.history)) t.history = []; t.history.unshift({ action: `Restored to active board`, user: activeUser || "User", date: new Date().toLocaleString() }); saveData(`Restored task: ${t.title}`); } }
     function clearAllCompletedTasks() { tasks = tasks.filter(t => !(t.completed && (t.workspace || 'shared') === currentWorkspace && (currentWorkspace === 'shared' || t.owner === activeUser))); saveData(); }
     
     function handleQuickTask(e, sectionId) {
@@ -1899,6 +1902,8 @@
       const arrival = purchaseOrderArrival(order);
       const group = arrival.separate && arrival.groups.find(row => row.key === key);
       if (!group) return;
+      if (group.items.some(item=>item.uniformStockPending)) { renderOrders(); return; }
+      if (checked && getOrderCategory(order)==='uniform' && group.items.some(item=>item.receivedPartial && !item.received) && !confirm('Confirm all remaining units in this PO have arrived?')) { renderOrders(); return; }
       if (!checked && group.items.some(item => item.stocked || Number(item.partialStockedQty) > 0 || Number(item.uniformStockTarget) > 0)) {
         renderOrders();
         alert('Undo the stock entry for this PO before unmarking its delivery.');
@@ -2142,7 +2147,7 @@
       closeOrderModal();
     }
     function toggleOrderItemsAccordion(orderId) { openAccordionsMap[orderId] = !openAccordionsMap[orderId]; renderOrders(); }
-    function updateItemPartialQty(orderId, itemId, qty) { const ord = orders.find(x => x.id === orderId); if (!ord || !ord.items) return; const it = ord.items.find(x => x.id === itemId); if (it) { it.partialQty = qty; if (qty && !it.receivedPartial) { it.receivedPartial = true; it.received = false; } else if (!qty) { it.receivedPartial = false; } ord.received = purchaseOrderArrival(ord).allReceived; saveData(`Updated item quantity on PO# ${ord.poNumber}`); } }
+    function updateItemPartialQty(orderId, itemId, qty) { const ord = orders.find(x => x.id === orderId); if (!ord || !ord.items) return; const it = ord.items.find(x => x.id === itemId); if (it) { if(it.uniformStockPending){renderOrders();return;} it.partialQty = qty; if (qty && !it.receivedPartial) { it.receivedPartial = true; it.received = false; } else if (!qty) { it.receivedPartial = false; } ord.received = purchaseOrderArrival(ord).allReceived; saveData(`Updated item quantity on PO# ${ord.poNumber}`); } }
     
     const UNIFORM_ORDER_API = "https://amada-uniform-stock-test.eagersardine16.chatgpt.site/api/tracked-orders";
     const UNIFORM_ORDER_PREFIX = "uniform-pending-";
@@ -2239,6 +2244,7 @@
       }
     }
     async function refreshUniformPendingOrders() {
+      retryPendingUniformStock().catch(error => console.warn('Uniform stock retry:',error));
       const token = safeStorageGet("amada-uniform-stock-github-session", "");
       const workspaceToken = cloudToken;
       const workspaceUser = activeUser;
@@ -2384,7 +2390,7 @@
               ${veltuffEligible ? (arrival.separate ? renderPurchaseOrderStage(ord,arrival,"vbop","2. Added on VBOP","accent-purple-600",safe) : `<label class="flex items-start space-x-2.5 p-2.5 rounded-xl bg-gray-50 dark:bg-[#131313] border border-gray-200 dark:border-gray-800 cursor-pointer"><input type="checkbox" ${ord.vbop ? 'checked' : ''} onchange="toggleOrderStage('${ord.id}', 'vbop', this.checked)" class="mt-0.5 w-4 h-4 accent-purple-600"><div><div class="font-bold ${ord.vbop ? 'text-purple-400' : 'text-gray-400'}">2. Added on VBOP</div><div class="text-[9px] text-gray-500">${safe(ord.vbopMeta || '')}</div></div></label>`) : ''}
               <div class="p-2.5 rounded-xl bg-gray-50 dark:bg-[#131313] border border-gray-200 dark:border-gray-800 space-y-1.5"><div class="font-bold text-gray-200">${veltuffEligible ? '3.' : '2.'} Order Received</div>${arrival.separate ? renderPurchaseOrderArrival(ord,arrival,safe) : `<div class="flex flex-col space-y-1"><label class="flex items-center space-x-2 cursor-pointer"><input type="checkbox" ${partialReceived ? 'checked' : ''} onchange="toggleOrderStage('${ord.id}', 'receivedPartial', this.checked)" class="w-3.5 h-3.5 accent-amber-500"><span class="text-[10px] ${partialReceived ? 'text-amber-400 font-semibold' : 'text-gray-400'}">Received (Partial)</span></label><label class="flex items-center space-x-2 cursor-pointer"><input type="checkbox" ${allReceived ? 'checked' : ''} onchange="toggleOrderStage('${ord.id}', 'received', this.checked)" class="w-3.5 h-3.5 accent-emerald-500"><span class="text-[10px] ${allReceived ? 'text-emerald-400 font-bold' : 'text-gray-400'}">Received (Full)</span></label></div><div class="text-[9px] text-gray-500 truncate">${safe(ord.receivedMeta || (allReceived ? 'All items received' : (partialReceived ? 'Partially arrived' : 'Awaiting delivery')))}</div>`}</div>
               ${arrival.separate ? renderPurchaseOrderStage(ord,arrival,"stocked",veltuffEligible ? "4. Added to Stock" : "3. Added to Stock","accent-amber-500",safe) : `<label class="flex items-start space-x-2.5 p-2.5 rounded-xl bg-gray-50 dark:bg-[#131313] border border-gray-200 dark:border-gray-800 cursor-pointer"><input type="checkbox" ${allStocked ? 'checked' : ''} ${!allStocked && (!allReceived || items.some(item => !canMarkFullyStocked(item))) ? 'disabled title="Mark all items fully arrived first"' : ''} onchange="toggleOrderStage('${ord.id}', 'stocked', this.checked)" class="mt-0.5 w-4 h-4 accent-amber-500"><div><div class="font-bold ${allStocked ? 'text-amber-400' : 'text-gray-400'}">${veltuffEligible ? '4.' : '3.'} Added to Stock</div><div class="text-[9px] text-gray-500">${safe(ord.stockedMeta || '')}</div></div></label>`}
-              ${arrival.separate ? renderPurchaseOrderStage(ord,arrival,"emailed",veltuffEligible ? "5. Emailed & Complete" : "4. Emailed & Complete","accent-blue-600",safe) : `<label class="flex items-start space-x-2.5 p-2.5 rounded-xl bg-gray-50 dark:bg-[#131313] border border-gray-200 dark:border-gray-800 cursor-pointer"><input type="checkbox" ${ord.emailed ? 'checked' : ''} onchange="toggleOrderStage('${ord.id}', 'emailed', this.checked)" class="mt-0.5 w-4 h-4 accent-blue-600"><div><div class="font-bold ${ord.emailed ? 'text-blue-400' : 'text-gray-400'}">${veltuffEligible ? '5.' : '4.'} Emailed & Complete</div><div class="text-[9px] text-gray-500">${safe(ord.emailedMeta || '')}</div></div></label>`}
+              ${arrival.separate ? renderPurchaseOrderStage(ord,arrival,"emailed",veltuffEligible ? "5. Emailed & Complete" : "4. Emailed & Complete","accent-blue-600",safe) : `<label class="flex items-start space-x-2.5 p-2.5 rounded-xl bg-gray-50 dark:bg-[#131313] border border-gray-200 dark:border-gray-800 cursor-pointer"><input type="checkbox" ${ord.emailed ? 'checked' : ''} ${getOrderCategory(ord)==='uniform' && !ord.emailed && !allStocked ? 'disabled title="Stock all items first"' : ''} onchange="toggleOrderStage('${ord.id}', 'emailed', this.checked)" class="mt-0.5 w-4 h-4 accent-blue-600"><div><div class="font-bold ${ord.emailed ? 'text-blue-400' : 'text-gray-400'}">${veltuffEligible ? '5.' : '4.'} Emailed & Complete</div><div class="text-[9px] text-gray-500">${safe(ord.emailedMeta || '')}</div></div></label>`}
             </div>
             ${ord.notes ? `<div class="bg-gray-50 dark:bg-[#141414] border border-gray-200 dark:border-gray-800/80 rounded-xl p-2.5 text-xs text-gray-300"><strong class="text-gray-400 font-semibold uppercase text-[10px] block mb-0.5">Order Notes:</strong><div class="rich-view">${richDisplay(ord.notes)}</div></div>` : ''}
             ${getAttachmentBadgeHTML('order', ord)}
@@ -2440,7 +2446,7 @@
         alert('This order is not ready to be marked complete. Confirm all applicable stages first.');
         return;
       }
-      if (getOrderCategory(ord) === 'uniform' && !ord.items?.every(item=>item.stocked)) {
+      if (getOrderCategory(ord) === 'uniform' && !ord.items?.every(item=>item.stocked && !item.uniformStockPending)) {
         alert('Record the uniform items as Stocked before completing the order.');
         return;
       }
@@ -2471,12 +2477,16 @@
           alert('Mark every item fully arrived before using Added to Stock. Use Partial Stocked for part deliveries.');
           return;
         }
+        if (items.some(item=>item.uniformStockPending)) return;
         const changes = items.filter(item => checked ? !item.stocked : item.stocked)
           .map(item => ({item,quantity:checked ? uniformArrivedQuantity(item) : 0,partial:false}));
         if (changes.length) return confirmUniformStock(ord,changes);
         return;
       }
+      if (getOrderCategory(ord) === 'uniform' && stage === 'emailed' && checked && !ord.items?.every(item=>item.stocked && !item.uniformStockPending)) { renderAll(); alert('Stock all items before completing the email stage.'); return; }
       if (stage === 'vbop' && !isVeltuffOrder(ord)) { alert('Only uniform / PPE orders marked as Veltuff can be added to VBOP.'); return; }
+      if (stage === 'received' && ord.items?.some(item=>item.uniformStockPending)) { renderAll(); return; }
+      if (stage === 'received' && checked && getOrderCategory(ord) === 'uniform' && ord.items?.some(item=>item.receivedPartial && !item.received) && !confirm('Confirm every remaining unit has arrived?')) { renderAll(); return; }
       const meta = `${checked ? 'Confirmed' : 'Unchecked'} by ${activeUser || 'User'} on ${new Date().toLocaleString()}`;
       if (stage === 'received') { ord.received = checked; if (ord.items) ord.items.forEach(i => { i.received = checked; if (checked) i.receivedPartial = false; }); } 
       else if (stage === 'placed') {
@@ -2514,10 +2524,11 @@
     }
 
     function canMarkFullyStocked(item) {
-      return !!item.received && !item.receivedPartial;
+      return !!item.received && !item.receivedPartial && !item.uniformStockPending;
     }
 
     function renderUniformPartialStock(order,item,safe) {
+      if (item.uniformStockPending) return '<span class="text-xs font-semibold text-amber-500 whitespace-nowrap">Stock sync pending</span>';
       if (!item.receivedPartial || item.received || getOrderCategory(order) !== 'uniform') return '';
       const arrived = uniformArrivedQuantity(item);
       const quantity = item.partialStockedQty || 0;
@@ -2545,9 +2556,45 @@
       confirmUniformStock(order,[{item,quantity,partial:true}]);
     }
 
-    let uniformStockPromptOpen = false;
+    let uniformStockPromptOpen = false, uniformStockRetrying = false, nextUniformStockRetry = 0;
+    async function retryPendingUniformStock(force = false) {
+      if (uniformStockRetrying || workspaceSaves || !activeUser || !cloudToken || (!force && (uniformStockPromptOpen || Date.now() < nextUniformStockRetry))) return false;
+      const pending = orders.filter(order => canModifyItem(order) && order.items?.some(item => item.uniformStockPending));
+      if (!pending.length) return true;
+      uniformStockRetrying = true; nextUniformStockRetry = Date.now() + 15000;
+      const token = cloudToken, headers = {Authorization:'Workspace '+token};
+      const api = UNIFORM_ORDER_API.replace(/tracked-orders$/, 'workspace-stock');
+      try {
+        const sync = await fetch(api,{method:'POST',headers:{...headers,'Content-Type':'application/json'},credentials:'omit',body:JSON.stringify({force:true}),signal:AbortSignal.timeout(12000)});
+        if (!sync.ok) return false;
+        const result = await sync.json(), verified = [];
+        for (const order of pending) {
+          const response = await fetch(api+'-ledger?order='+encodeURIComponent(order.id),{headers,cache:'no-store',credentials:'omit',signal:AbortSignal.timeout(12000)});
+          if (!response.ok) continue;
+          const {lines} = await response.json();
+          for (const item of order.items.filter(item=>item.uniformStockPending)) {
+            const target=item.uniformStockTarget, minimum=target && typeof target==='object' ? target.atLeast : null;
+            const actual=lines?.[item.id]?.quantity ?? 0;
+            if (result.review?.some(row=>row.orderId===order.id && row.lineId===item.id)) continue;
+            if (minimum !== null ? actual>=minimum : actual===target) verified.push({orderId:order.id,itemId:item.id,target:JSON.stringify(target),pending:JSON.stringify(item.uniformStockPending)});
+          }
+        }
+        if (token !== cloudToken || workspaceSaves || !await fetchFromRemoteBin() || token !== cloudToken || workspaceSaves) return false;
+        let changed = false;
+        for (const v of verified) {
+          const order=orders.find(row=>row.id===v.orderId), item=order?.items.find(row=>row.id===v.itemId);
+          if (!item || JSON.stringify(item.uniformStockTarget)!==v.target || JSON.stringify(item.uniformStockPending)!==v.pending) continue;
+          const p=item.uniformStockPending;
+          item.partialStockedQty=p.partial ? p.quantity : 0; item.stocked=!p.partial && p.quantity>0; item.stockedBy=p.actor;
+          delete item.uniformStockPending; order.stocked=purchaseOrderArrival(order).allStocked; changed=true;
+        }
+        if (changed && !await saveData()) return false;
+        return !orders.some(order=>order.items?.some(item=>item.uniformStockPending));
+      } catch(error) { console.warn('Uniform stock sync will retry:',error); return false; }
+      finally { uniformStockRetrying=false; renderOrders(); }
+    }
     async function confirmUniformStock(order, changes) {
-      if (uniformStockPromptOpen || !canModifyItem(order)) return false;
+      if (uniformStockPromptOpen || uniformStockRetrying || !canModifyItem(order) || changes.some(change=>change.item.uniformStockPending)) return false;
       uniformStockPromptOpen = true;
       const token = cloudToken;
       const headers = {Authorization:'Workspace '+token};
@@ -2657,24 +2704,21 @@
         for (const {change,item} of updates) {
           const floor = lines?.[item.id]?.historicalFloor || 0;
           item.uniformStockTarget = undo ? floor : choice === 'yes' ? change.target : 'preserve';
-          item.partialStockedQty = change.partial && !undo ? change.quantity : 0;
-          item.stocked = !undo && !change.partial && change.quantity > 0;
+          if (choice === 'yes' || undo) {
+            item.uniformStockPending = {quantity:undo ? 0 : change.quantity,partial:!undo && change.partial,actor:activeUser};
+          } else {
+            delete item.uniformStockPending;
+            item.partialStockedQty = change.partial && !undo ? change.quantity : 0;
+            item.stocked = !undo && !change.partial && change.quantity > 0;
+            item.stockedBy = activeUser;
+          }
         }
         liveOrder.stocked = purchaseOrderArrival(liveOrder).allStocked;
         if (!await saveData('Updated uniform stock decision for PO# '+liveOrder.poNumber)) {
-          throw Error('Workspace could not sync the order. Check the connection before retrying.');
+          await fetchFromRemoteBin();
+          throw Error('Workspace could not save the stock decision. Check the connection and refresh before retrying.');
         }
-        if (choice === 'yes' || undo) {
-          const sync = await fetch(api,{method:'POST',headers:{...headers,'Content-Type':'application/json'},
-            credentials:'omit',body:JSON.stringify({force:true})});
-          if (!sync.ok) {
-            const problem = await sync.json().catch(() => ({}));
-            throw Error('Stock sync is pending. ' + (problem.error || 'The choice is saved in Workspace. Refresh orders in the Uniform App to retry.'));
-          }
-          const result = await sync.json();
-          const issue = result.review?.find(row=>row.orderId===liveOrder.id && changes.some(change=>change.item.id===row.lineId));
-          if (issue) throw Error('The order was saved. Stock update needs review: '+issue.reason);
-        }
+        if (choice === 'yes' || undo) return await retryPendingUniformStock(true);
         return true;
       } catch(error) { alert(error.message); return false; }
       finally { uniformStockPromptOpen = false; }
@@ -2683,6 +2727,7 @@
     function toggleItemCheck(orderId, itemId, field, checked) {
       const ord = orders.find(x => x.id === orderId); if (!ord || !ord.items) return; const it = ord.items.find(x => x.id === itemId);
       if (it) {
+        if (it.uniformStockPending) { renderAll(); return; }
         if (field === 'stocked' && checked && !canMarkFullyStocked(it)) { renderAll(); return; }
         if (field === 'stocked' && getOrderCategory(ord) === 'uniform') {
           renderAll();
@@ -2690,6 +2735,7 @@
           if (checked && !quantity) { alert('Mark the item arrived, or use the Partial Stocked control. Check its ordered quantity.'); return; }
           return confirmUniformStock(ord,[{item:it,quantity,partial:false}]);
         }
+        if (field === 'received' && checked && it.receivedPartial && getOrderCategory(ord) === 'uniform' && !confirm('Confirm all remaining units have arrived?')) { renderAll(); return; }
         it[field] = checked;
         if (field === 'received' && checked) it.receivedPartial = false;
         if (field === 'receivedPartial' && checked) it.received = false;
