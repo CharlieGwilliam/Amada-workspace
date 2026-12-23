@@ -176,8 +176,8 @@
       </div>
     </div>
     <nav class="hidden md:flex items-center space-x-2 bg-gray-200/80 dark:bg-[#121212] p-1.5 rounded-2xl border border-gray-300 dark:border-gray-800 shadow-inner mx-2">
-      <button id="tabTasksDesktop" onclick="switchMainTab('tasks')" class="px-4 py-2 rounded-xl text-xs font-bold bg-[#A6192E] text-white shadow flex items-center space-x-2 transition-all"><i data-lucide="check-square" class="w-4 h-4"></i><span>Tasks Board</span></button>
-      <button id="tabNotesDesktop" onclick="switchMainTab('notes')" class="px-4 py-2 rounded-xl text-xs font-semibold text-gray-600 dark:text-gray-400 hover:text-white flex items-center space-x-2 transition-all"><i data-lucide="sticky-note" class="w-4 h-4"></i><span>Keep Notes</span></button>
+      <button id="tabTasksDesktop" onclick="switchMainTab('tasks', true)" class="px-4 py-2 rounded-xl text-xs font-bold bg-[#A6192E] text-white shadow flex items-center space-x-2 transition-all"><i data-lucide="check-square" class="w-4 h-4"></i><span>Tasks Board</span></button>
+      <button id="tabNotesDesktop" onclick="switchMainTab('notes', true)" class="px-4 py-2 rounded-xl text-xs font-semibold text-gray-600 dark:text-gray-400 hover:text-white flex items-center space-x-2 transition-all"><i data-lucide="sticky-note" class="w-4 h-4"></i><span>Keep Notes</span></button>
       <button id="tabOrdersDesktop" onclick="switchMainTab('orders')" class="px-4 py-2 rounded-xl text-xs font-semibold text-gray-600 dark:text-gray-400 hover:text-white flex items-center space-x-2 transition-all"><i data-lucide="package" class="w-4 h-4"></i><span>Order Tracker</span></button>
     </nav>
     <div class="flex items-center space-x-1.5 md:space-x-3 shrink-0">
@@ -368,8 +368,8 @@
 
   <!-- MOBILE NAV -->
   <nav class="md:hidden fixed bottom-0 inset-x-0 h-14 bg-white dark:bg-[#181818] border-t border-gray-200 dark:border-gray-800 flex items-center justify-around z-30 px-2 safe-area-pb">
-    <button onclick="switchMainTab('tasks')" id="mobileNavTasks" class="nav-btn-mobile flex flex-col items-center justify-center flex-1 py-1 text-[#A6192E]"><i data-lucide="check-square" class="w-5 h-5 mb-0.5"></i><span class="text-[10px] font-bold">Tasks</span></button>
-    <button onclick="switchMainTab('notes')" id="mobileNavNotes" class="nav-btn-mobile flex flex-col items-center justify-center flex-1 py-1 text-gray-400"><i data-lucide="sticky-note" class="w-5 h-5 mb-0.5"></i><span class="text-[10px] font-semibold">Notes</span></button>
+    <button onclick="switchMainTab('tasks', true)" id="mobileNavTasks" class="nav-btn-mobile flex flex-col items-center justify-center flex-1 py-1 text-[#A6192E]"><i data-lucide="check-square" class="w-5 h-5 mb-0.5"></i><span class="text-[10px] font-bold">Tasks</span></button>
+    <button onclick="switchMainTab('notes', true)" id="mobileNavNotes" class="nav-btn-mobile flex flex-col items-center justify-center flex-1 py-1 text-gray-400"><i data-lucide="sticky-note" class="w-5 h-5 mb-0.5"></i><span class="text-[10px] font-semibold">Notes</span></button>
     <button onclick="switchMainTab('orders')" id="mobileNavOrders" class="nav-btn-mobile flex flex-col items-center justify-center flex-1 py-1 text-gray-400"><i data-lucide="package" class="w-5 h-5 mb-0.5"></i><span class="text-[10px] font-semibold">Orders</span></button>
   </nav>
 
@@ -714,7 +714,7 @@
       try { checkAuth(); } catch (error) { console.error('Could not initialise authentication UI:', error); const overlay = document.getElementById('authOverlay'); if (overlay) overlay.classList.remove('hidden'); }
 
       try { setupCanvasEvents(); } catch (error) { console.error('Annotation tools could not initialise:', error); }
-      try { renderAll(); } catch (error) { console.error('Workspace view initialisation failed; login remains available:', error); }
+      try { switchMainTab('tasks'); } catch (error) { console.error('Workspace view initialisation failed; login remains available:', error); }
       try { initSortable(); } catch (error) { console.warn('Drag-and-drop will be unavailable in this session:', error); }
 
       // Load public profile names first. Private workspace data is fetched only after login.
@@ -904,7 +904,7 @@
         passwordInput.value = "";
         document.getElementById("authOverlay").classList.add("hidden");
         try { if (oneSignalClient) await oneSignalClient.login(activeUser); else if (window.OneSignalDeferred) OneSignalDeferred.push(function(OneSignal) { OneSignal.login(activeUser); }); } catch(err) { console.warn("Could not link OneSignal user:", err); }
-        switchWorkspace('shared'); checkAuth();
+        applyMainTab('tasks'); switchWorkspace('shared'); checkAuth();
         await syncNotificationPreferencesWithCloud();
         const loaded = await fetchFromRemoteBin();
         if (!loaded) { updateSyncUI("error"); }
@@ -1220,6 +1220,13 @@
     }
 
     let linkedOrderOpened = false;
+    function clearLinkedOrderQuery() {
+      const url = new URL(window.location.href);
+      if (!url.searchParams.has('uniformOrder')) return;
+      url.searchParams.delete('uniformOrder');
+      try { window.history.replaceState(window.history.state, '', url.pathname + url.search + url.hash); }
+      catch (error) { console.warn('Could not clear the order link:', error); }
+    }
     function openLinkedOrder() {
       if (linkedOrderOpened || !activeUser || !cloudToken || !users.some(user => user.name === activeUser)) return false;
       const orderId = new URLSearchParams(window.location.search).get("uniformOrder");
@@ -1232,6 +1239,7 @@
       }
 
       linkedOrderOpened = true;
+      clearLinkedOrderQuery();
       const workspace = order.workspace || "shared";
       if (currentWorkspace !== workspace) switchWorkspace(workspace);
       document.getElementById("orderSearchInput").value = "";
@@ -2808,7 +2816,7 @@
       }
     }
 
-    function switchMainTab(tab) {
+    function applyMainTab(tab) {
       if(tab === "orders" && activeFilterType === "starred"){activeFilterType=null;activeFilterId=null;}
       currentMainTab = tab;
       if (tab === "orders") refreshUniformPendingOrders();
@@ -2824,6 +2832,13 @@
       const mInactive = "nav-btn-mobile flex flex-col items-center justify-center flex-1 py-1 text-gray-400";
       const mbT = document.getElementById("mobileNavTasks"); const mbN = document.getElementById("mobileNavNotes"); const mbO = document.getElementById("mobileNavOrders");
       if(mbT) mbT.className = tab === 'tasks' ? mActive : mInactive; if(mbN) mbN.className = tab === 'notes' ? mActive : mInactive; if(mbO) mbO.className = tab === 'orders' ? mActive : mInactive;
+    }
+    function switchMainTab(tab, manual = false) {
+      if (manual && tab !== 'orders') {
+        linkedOrderOpened = true;
+        clearLinkedOrderQuery();
+      }
+      applyMainTab(tab);
       renderAll();
     }
     function toggleDarkMode() { document.documentElement.classList.toggle("dark"); }
